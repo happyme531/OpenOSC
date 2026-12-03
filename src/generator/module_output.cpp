@@ -1,8 +1,9 @@
 #include "openosc/generator/module_output.hpp"
-#if OPENOSC_BOARD == 706
+#if OPENOSC_BOARD == 706 || OPENOSC_BOARD == 152
 #include "openosc/generator/capabilities.hpp"
 #include "openosc/platform/board.hpp"
 #include "openosc/platform/interrupts.hpp"
+#include <new>
 
 namespace openosc::generator {
 namespace {
@@ -17,13 +18,49 @@ struct Wire {
     volatile uint8_t head = 0, tail = 0; // Written by the interrupt / by the foreground.
 };
 Wire wire;
-// The Arbitrary waveform's banks (ArbitraryBanks): 2 x 510 bytes in SRAM4 (.generator, the DAC tables'
-// section on the ZT703S, otherwise unused on this board), outside the DTCM that holds the stack.
+// The two Arbitrary banks and the UART frame queue use the generator section in SRAM4, leaving
+// DTCM space for the application's stack. Construct the link once the board has initialized RAM.
 alignas(32) uint16_t tables[2][ModuleArbitraryLimits::MaximumPoints] __attribute__((section(".generator")));
+alignas(ModuleLink) uint8_t linkStorage[sizeof(ModuleLink)] __attribute__((section(".generator")));
 static_assert(sizeof tables == 2 * sizeof(ArbitraryBanks::Table), "One bank a table of the board's limits");
 constexpr uint32_t BaudRate = 9600;
 constexpr unsigned Priority = 7; // Below the capture DMA (5) and USB (4): a byte has ~1 ms.
 constexpr uint32_t Errors = USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE | USART_ISR_PE;
+// VC152S factory 0803A118 sends the frame without reading USART3's response.
+constexpr auto Completion = OPENOSC_BOARD == 152 ? ModuleLink::Completion::Transmitted
+                                                : ModuleLink::Completion::Acknowledge;
+#if OPENOSC_BOARD == 152
+// PA6 is the separate probe-compensation contact (factory 0802BF74), independent of GEN OUT.
+bool setProbeCompensation(bool enabled) {
+    if (!enabled) {
+        TIM13->CR1 = 0;
+        TIM13->CCER = 0;
+        GPIO_InitTypeDef pin{};
+        pin.Pin = GPIO_PIN_6;
+        pin.Mode = GPIO_MODE_ANALOG;
+        HAL_GPIO_Init(GPIOA, &pin);
+        return true;
+    }
+    TimerPlan plan;
+    if (!TimerPlan::calculate(TimerClock::apb1(), {1000, 1}, plan)) return false;
+    __HAL_RCC_TIM13_CLK_ENABLE();
+    TIM13->CR1 = 0;
+    TIM13->PSC = plan.prescaler;
+    TIM13->ARR = plan.reload;
+    TIM13->CCR1 = (uint32_t(plan.reload) + 1) / 2;
+    TIM13->CCMR1 = (6U << TIM_CCMR1_OC1M_Pos) | TIM_CCMR1_OC1PE;
+    TIM13->CCER = TIM_CCER_CC1E;
+    TIM13->EGR = TIM_EGR_UG;
+    TIM13->SR = 0;
+    GPIO_InitTypeDef pin{};
+    pin.Pin = GPIO_PIN_6;
+    pin.Mode = GPIO_MODE_AF_PP;
+    pin.Alternate = GPIO_AF9_TIM13;
+    HAL_GPIO_Init(GPIOA, &pin);
+    TIM13->CR1 = TIM_CR1_ARPE | TIM_CR1_CEN;
+    return true;
+}
+#endif
 void interrupt() {
     const uint32_t control = USART3->CR1, status = USART3->ISR;
     // The frame's end first: TCIE was armed in an earlier interrupt (after the last TDR write), so
@@ -50,7 +87,8 @@ void interrupt() {
 }
 } // namespace
 
-ModuleOutput::ModuleOutput(PeripheralResources &) : banks_(tables) {}
+ModuleOutput::ModuleOutput(PeripheralResources &)
+    : banks_(tables), link_(*new (linkStorage) ModuleLink(Completion)) {}
 bool ModuleOutput::start() {
     if (running_) return true;
     __HAL_RCC_GPIOC_CLK_ENABLE();
@@ -70,7 +108,9 @@ bool ModuleOutput::start() {
     USART3->ICR = 0xffffffffU;
     wire.data = nullptr; wire.index = wire.length = 0; wire.tail = wire.head;
     if (!Interrupts::attach(USART3_IRQn, interrupt, Priority)) { portFailed_ = true; return false; }
-    USART3->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE_RXFNEIE | USART_CR1_UE;
+    USART3->CR1 = USART_CR1_TE | USART_CR1_UE;
+    if constexpr (Completion == ModuleLink::Completion::Acknowledge)
+        USART3->CR1 |= USART_CR1_RE | USART_CR1_RXNEIE_RXFNEIE;
     running_ = true; portFailed_ = false; onWire_ = false;
     return true;
 }
@@ -91,7 +131,10 @@ void ModuleOutput::failed(uint32_t now) {
     recovery_.failed(now);
 }
 bool ModuleOutput::frame(const Settings &settings, bool on, ModuleWave::Frame &frame) const {
-    if (!on && reference_) return ModuleWave::build(referenceSettings(), true, frame);
+    if constexpr (OPENOSC_BOARD == 706) {
+        if (!on && reference_) return ModuleWave::build(referenceSettings(), true, frame);
+    }
+    // VC152S's empty factory stop frame can hold the last DAC code. Send zero samples for OFF.
     if (on && settings.arbitrary())
         return ModuleWave::buildArbitrary(banks_.samples(), banks_.points(), settings.arbitrarySamplesPerSecond, frame);
     return ModuleWave::build(settings, on, frame);
@@ -149,8 +192,16 @@ void ModuleOutput::requestOff() {
 }
 void ModuleOutput::reference(bool allowed) {
     if (allowed == reference_) return;
+#if OPENOSC_BOARD == 152
+    if (setProbeCompensation(allowed)) reference_ = allowed;
+#else
     reference_ = allowed;
     if (!requested_) requestOff(); // While ON the user's waveform plays; its OFF takes this choice.
+#endif
+}
+void ModuleOutput::completed() {
+    applied_ = link_.currentOff() ? Applied::Off : Applied::On;
+    recovery_.reset();
 }
 void ModuleOutput::service() {
     const uint32_t now = Board::milliseconds();
@@ -158,14 +209,16 @@ void ModuleOutput::service() {
     if (recovery_.due(now) && !submit(requested_)) failed(now);
     if (!running_) return;
     // Completion first: an acknowledge already received in the same pass then counts.
-    if (onWire_ && wire.epoch != sentEpoch_) { sentEpoch_ = wire.epoch; onWire_ = false; wire.length = 0; link_.sent(now); }
+    if (onWire_ && wire.epoch != sentEpoch_) {
+        sentEpoch_ = wire.epoch;
+        onWire_ = false;
+        wire.length = 0;
+        if (link_.sent(now)) completed();
+    }
     while (wire.tail != wire.head) {
         const Received r = wire.received[wire.tail];
         wire.tail = uint8_t((wire.tail + 1) % (sizeof wire.received / sizeof *wire.received));
-        if (r.epoch == sentEpoch_ && !onWire_ && link_.received(r.byte)) {
-            applied_ = link_.currentOff() ? Applied::Off : Applied::On;
-            recovery_.reset();
-        }
+        if (r.epoch == sentEpoch_ && !onWire_ && link_.received(r.byte)) completed();
     }
     switch (link_.service(now)) {
     case ModuleLink::Failure::Stuck: failed(now); stop(); return;
@@ -174,7 +227,7 @@ void ModuleOutput::service() {
     }
     if (link_.due() && !onWire_) {
         const auto &frame = link_.begin(now);
-        applied_ = Applied::Unknown; // On its way: the module's state is not known until acknowledged.
+        applied_ = Applied::Unknown;
         sentEpoch_ = wire.epoch; onWire_ = true;
         wire.data = frame.bytes; wire.index = 0; wire.length = SerialFrameCodec::Bytes;
         USART3->CR1 |= USART_CR1_TXEIE_TXFNFIE;
@@ -182,6 +235,9 @@ void ModuleOutput::service() {
 }
 bool ModuleOutput::suspendForClock() {
     if (clockBusy()) return false; // DataAccess refuses before this; a frame is never cut.
+#if OPENOSC_BOARD == 152
+    reference(false); // The next Scope service restarts TIM13 on the new APB1 clock.
+#endif
     link_.interrupt();
     stop();
     return true;

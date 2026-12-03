@@ -25,7 +25,7 @@ class ModuleWave {
 public:
     static constexpr uint32_t ClockHz = 200000000;      // Factory constant, nominal.
     static constexpr unsigned MinimumSamples = 20, MaximumSamples = SerialFrameCodec::MaximumSamples;
-    static constexpr uint16_t MaximumMillivolts = 5000;  // Factory amplitude UI 0..5 V, 0.1 V steps.
+    static constexpr uint16_t MaximumMillivolts = OPENOSC_BOARD == 152 ? 3000 : 5000;
     static constexpr uint8_t MinimumDuty = 1, MaximumDuty = 100; // Percent, the factory's 1..100 (100: constant high).
     struct Timing { uint32_t divisor = 0; unsigned count = 0; };
     struct Frame {

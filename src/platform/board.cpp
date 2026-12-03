@@ -45,7 +45,8 @@ bool Board::initialize(bool keepBootDisplay) {
     // The ZT706S uses PA6 for something else (the power key); its generator is a USART3 module.
     // generatorPin stays at function scope: narrowing it changes the ZT703S stack layout.
     GPIO_InitTypeDef generatorPin;
-    if (board::Current::Features.generator == board::GeneratorDriver::Dac) {
+    // On VC152S the factory can also leave TIM13 or DAC2 driving PA6, the compensation contact.
+    if (board::Current::Features.generator == board::GeneratorDriver::Dac || OPENOSC_BOARD == 152) {
         __HAL_RCC_TIM6_CLK_ENABLE(); __HAL_RCC_TIM13_CLK_ENABLE();
         __HAL_RCC_DAC2_CLK_ENABLE(); __HAL_RCC_BDMA2_CLK_ENABLE();
         TIM6->CR1 = 0; TIM13->CR1 = 0; TIM13->CCER = 0; DAC2->CR = 0;

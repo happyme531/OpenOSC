@@ -7,11 +7,11 @@
 #include <type_traits>
 
 namespace openosc::generator {
-// ZT706S: the external module on USART3 (ModuleWave). Limits of the factory GEN 706S UI: frequency
+// The external module on USART3 (ModuleWave). Limits of the factory GEN 706S UI: frequency
 // clamp 24071D4C (1 Hz; sine 10 MHz, square/triangle/half/positive 2 MHz, saw 200 kHz), duty 2407105C
 // (1..100 %, here in permille as for the DAC; 100 % a constant high), amplitude 0..5 V on the 0.1 V
 // grid with the limit of 2406E008.
-// Nominal: the module's real clock and output have not been measured.
+// VC152S factory GEN 0806B6E8: sine 5 MHz, saw 500 kHz, other standard shapes 2 MHz, up to 3 V.
 struct ModuleCapabilities {
     static constexpr bool Levels = false, Amplitude = true;
     static constexpr uint64_t MinimumMillihertz = 1000;
@@ -21,6 +21,10 @@ struct ModuleCapabilities {
     // Arbitrary plays at its own sample rate (ArbitraryLimits): the frequency kept for the other shapes
     // meanwhile may be any of theirs (the sine's 10 MHz).
     static uint64_t maximumMillihertz(Shape shape, Level = Level::Dedicated, uint32_t = 0) {
+        if constexpr (OPENOSC_BOARD == 152) {
+            if (shape == Shape::Sine || shape == Shape::Arbitrary) return 5000000000ULL;
+            return shape == Shape::Sawtooth ? 500000000ULL : 2000000000ULL;
+        }
         return shape == Shape::Sine || shape == Shape::Arbitrary ? 10000000000ULL : shape == Shape::Sawtooth ? 200000000ULL : 2000000000ULL;
     }
     static bool duty(Shape shape) { return shape == Shape::Square; }

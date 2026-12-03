@@ -15,9 +15,36 @@ uint32_t unsignedOf(double value) {
     return value >= 4294967295.0 ? 0xffffffffU : uint32_t(value);
 }
 float f32(double value) { return float(value); }
+
+struct Vc152sAmplitude {
+    uint16_t limit = 3000;
+    uint16_t boostAtLimit = 0;
+};
+
+Vc152sAmplitude vc152sAmplitude(Shape shape, uint64_t millihertz) {
+    // High-frequency boost bands from factory GEN 08067088. Reserve DAC headroom where the
+    // factory lowers the voltage ceiling to 2.8 V. Keep the low-frequency voltage conversion.
+    switch (shape) {
+    case Shape::Sine: case Shape::HalfSine:
+        if (millihertz >= 4500000000ULL) return {2800, 500};
+        if (millihertz >= 4000000000ULL) return {2800, 400};
+        if (millihertz > 3000000000ULL) return {3000, 300};
+        if (millihertz > 1400000000ULL) return {3000, 200};
+        break;
+    case Shape::Triangle: case Shape::PositiveSine:
+        if (millihertz > 1700000000ULL) return {2800, 500};
+        break;
+    case Shape::Sawtooth:
+        if (millihertz > 300000000ULL) return {2800, 500};
+        break;
+    case Shape::Square: case Shape::Arbitrary: break;
+    }
+    return {};
+}
 } // namespace
 
 uint16_t ModuleWave::limitMillivolts(Shape shape, uint64_t millihertz) {
+    if constexpr (OPENOSC_BOARD == 152) return vc152sAmplitude(shape, millihertz).limit;
     const uint64_t hertz = millihertz / 1000;
     switch (shape) {
     case Shape::Sine:
@@ -140,6 +167,22 @@ bool seal(ModuleWave::Frame &frame, const uint8_t *samples) {
     frame.actualHz = {ModuleWave::ClockHz, uint64_t(frame.timing.count) * frame.timing.divisor};
     return true;
 }
+uint16_t vc152sCode(Shape shape, uint64_t millihertz, uint16_t millivolts) {
+    const auto amplitude = vc152sAmplitude(shape, millihertz);
+    if (amplitude.boostAtLimit) {
+        // Apply the factory's full correction at the ceiling and scale it down with amplitude.
+        const uint32_t corrected = uint32_t(millivolts) * (amplitude.limit + amplitude.boostAtLimit);
+        return corrected * 255 / (3300U * amplitude.limit);
+    }
+    // Nominal low-frequency conversion in the VC152S factory GEN (0806B2BC): 255 codes per
+    // 3.3 V, with adjusted codes at the whole-volt settings. The module's output is uncalibrated.
+    switch (millivolts) {
+    case 1000: return 82;
+    case 2000: return 158;
+    case 3000: return 235;
+    default: return uint32_t(millivolts) * 255 / 3300;
+    }
+}
 } // namespace
 uint32_t ModuleWave::arbitraryDivisor(uint32_t rate) {
     if (!ModuleArbitraryLimits::rate(rate)) return 0;
@@ -174,9 +217,13 @@ bool ModuleWave::build(const Settings &settings, bool enabled, Frame &frame) {
     uint64_t target = millihertz;
     if (enabled && settings.amplitudeMillivolts) {
         const uint16_t limit = limitMillivolts(shape, millihertz);
-        const float volts = float(settings.amplitudeMillivolts < limit ? settings.amplitudeMillivolts : limit) / 1000.0f;
-        const uint32_t hertz = uint32_t(millihertz / 1000);
-        frame.code = code(volts, correction(shape, hertz, volts));
+        const uint16_t millivolts = settings.amplitudeMillivolts < limit ? settings.amplitudeMillivolts : limit;
+        if constexpr (OPENOSC_BOARD == 152) frame.code = vc152sCode(shape, millihertz, millivolts);
+        else {
+            const float volts = float(millivolts) / 1000.0f;
+            const uint32_t hertz = uint32_t(millihertz / 1000);
+            frame.code = code(volts, correction(shape, hertz, volts));
+        }
     } else target = 1000000; // A zero waveform at 1 kHz (factory OFF: shape 100 at 1000 Hz).
     // The duty as set, in permille: never cut to whole percents (50.5 % is not 50 %).
     unsigned duty = settings.dutyPermille;

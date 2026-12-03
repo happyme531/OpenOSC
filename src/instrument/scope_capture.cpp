@@ -115,7 +115,11 @@ bool DataAccess::configureScopeCore(const ScopeRequest &r,bool force,bool preser
 // the hardware already has get a settle origin after this configure, so no frame of an earlier
 // capture or settle counts.
 bool DataAccess::zeroConfigure(const ScopeRequest &request) {
-    if (generator_.busy()) return false; // Allow the ZT706S module's zero frame to finish before measuring.
+    if (generator_.busy()) return false; // Give the serial module time to finish sending zero samples.
+#if OPENOSC_BOARD == 152
+    // A failed transmission can leave GEN OUT active with an idle queue. Restoration may still run.
+    if (zeroTrial() && !generator_.offConfirmed()) return false;
+#endif
     frontend_.forceChange();
     zeroApplies_=frontend_.applies();
     return configureScopeCore(request,true);

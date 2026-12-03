@@ -5,17 +5,17 @@
 #include "openosc/platform/resources.hpp"
 
 namespace openosc::generator {
-// ZT706S: the external generator module on USART3, PC10 TX / PC11 RX (AF7, pull-up), 9600 8N1, IRQ39,
-// as the factory main and GEN (706S main 0802C278, GEN 2406840C). A setting is one 512-byte frame
+// ZT706S and VC152S: the external generator module on USART3, PC10 TX / PC11 RX (AF7, pull-up),
+// 9600 8N1, IRQ39. A setting is one 512-byte frame
 // (ModuleWave) the TXE interrupt sends in ~0.53 s; nothing waits for it in the main loop. No DMA
 // (DMA1 Stream0 is the Scope capture's) and no DAC: it neither loads the bus nor lowers the
 // capture's maximum rate. The kernel clock is PCLK1, the mux UART5 (DMM) shares.
 // Run-mode changes only between frames: clockBusy() while one is on the wire (the change is refused
 // as Busy, nothing stopped), then the UART stops and starts again on the new PCLK1; a frame that was
 // waiting for its acknowledge goes again whole. The output is not switched off for it.
-// enabled() is what was asked (ON/OFF); applied what the module acknowledged (unknown after reset, a
-// timeout, a stuck UART or while a frame is on its way): never On without the module's acknowledge.
-// status(): Busy until acknowledged, Ok, Timeout (no acknowledge after ModuleLink::Attempts),
+// enabled() is what was asked (ON/OFF). Applied reports the last completed command: ZT706S waits
+// for a checksum acknowledge, VC152S completes on the last stop bit as in the factory firmware.
+// status(): Busy until completion, Ok, Timeout (no acknowledge after ModuleLink::Attempts),
 // HardwareError (UART did not start or finish). After a failure the latest requested state goes
 // again (ModuleRecovery: bounded rounds, a stuck UART started anew); ON or OFF asked again after a
 // failure is a new request, even with the same settings.
@@ -34,10 +34,8 @@ public:
     // OFF whenever the module may not be off: ON asked, or not acknowledged as off (the boot, after
     // a timeout or a stuck UART) - so a failed OFF is tried again; not again while one is queued.
     void disable();
-    // ZT706S calibration reference (GitHub #230). The module drives the jack with the factory main's
-    // nominal default square (1 kHz, 50 %, 3.0 V) while the user output is off and Scope allows it.
-    // Policy changes replace the queued idle frame. Recovery uses the latest request and policy.
-    // A confirmed reference reports the user's output as OFF.
+    // ZT706S uses the idle module output for its reference (GitHub #230).
+    // VC152S drives the separate PA6 contact at 1 kHz and 50 % duty whenever Scope allows it.
     void reference(bool allowed);
     void service();
     bool clockBusy() const { return !link_.suspendable(); }
@@ -50,7 +48,7 @@ public:
     unsigned recoveryRounds() const { return recovery_.rounds(); }
     bool recovering() const { return recovery_.waiting(); } // A failed exchange's next round is due (ModuleRecovery).
     bool offConfirmed() const { return !busy() && applied_ == Applied::Off; }
-    bool onConfirmed() const { return !busy() && applied_ == Applied::On; } // Acknowledged by the module.
+    bool onConfirmed() const { return !busy() && applied_ == Applied::On; }
     DataStatus status() const { return portFailed_ ? DataStatus::HardwareError : link_.status(); }
     const Settings &settings() const { return settings_; }
     const OutputPlan &plan() const { return plan_; }
@@ -81,15 +79,16 @@ private:
     // The frame `settings` play (ON) or OFF; Arbitrary from the loaded waveform (none: false).
     bool frame(const Settings &settings, bool on, ModuleWave::Frame &frame) const;
     void planned(const ModuleWave::Frame &frame) { plan_ = {}; plan_.count = uint16_t(frame.timing.count); plan_.actualHz = frame.actualHz; }
+    void completed();
     void failed(uint32_t now);
     ArbitraryBanks banks_;
-    ModuleLink link_;
+    ModuleLink &link_;
     ModuleRecovery recovery_;
     Settings settings_;
     OutputPlan plan_;
     Applied applied_ = Applied::Unknown;
     uint32_t sentEpoch_ = 0;            // The interrupt's TC count when the frame awaiting its ACK ended.
     bool requested_ = false, running_ = false, portFailed_ = false, onWire_ = false;
-    bool reference_ = false;            // OFF plays the calibration reference (reference()).
+    bool reference_ = false;
 };
 } // namespace openosc::generator
