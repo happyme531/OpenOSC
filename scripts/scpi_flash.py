@@ -21,8 +21,7 @@ def image_version(data):
     if len(data) < 20 or data[:8] not in (b"OPENOSC1", PACKAGE_MAGIC):
         raise ValueError("file has no OpenOSC image header")
     board_id = struct.unpack_from("<I", data, 16)[0]
-    boards = (board_config.load(name) for name in board_config.available())
-    board = next((board for board in boards if board.image_board_id == board_id), None)
+    board = next((board for board in board_config.recovery_boards() if board.image_board_id == board_id), None)
     if board is None:
         raise ValueError(f"unknown image board 0x{board_id:08x}")
     image = image_section(data, board)

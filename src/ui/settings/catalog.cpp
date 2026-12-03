@@ -9,7 +9,7 @@ constexpr SettingsEntry root[] = {
     {TextId::SettingsDisplay, Action::None, Page::Display},
     {TextId::SettingsFilesAndUsb, Action::None, Page::Files},
     {TextId::SettingsDevice, Action::None, Page::Device},
-#if defined(__arm__)
+#if defined(__arm__) && OPENOSC_BOARD != 152
     {TextId::SettingsWirelessModule, Action::Companion},
 #endif
     // Each language names this row in itself and in English ("Язык / Language"): found whatever is in force.
@@ -59,7 +59,9 @@ constexpr SettingsEntry appearance[] = {
 };
 constexpr SettingsEntry files[] = {
     {TextId::SettingsReloadSettingsJson, Action::ReloadPreferences},
+#if OPENOSC_BOARD != 152
     {TextId::SettingsRecoveryUsbFiles, Action::Recovery},
+#endif
     {TextId::SettingsUsbController, Action::UsbController},
     {TextId::SettingsUsbRemote, Action::UsbRemote},
     {TextId::SettingsScreenshots, Action::Images},

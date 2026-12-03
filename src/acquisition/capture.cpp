@@ -144,7 +144,7 @@ bool CaptureDma::start(FrameMetadata metadata, const FrontendSettings &settings,
         status_ = DataStatus::Busy;
         return false;
     }
-    if (!frontend_.scope(settings,triggerLevel)) {
+    if (!frontend_.scope(settings, triggerLevel, trigger ? trigger->channel : Channel::Ch1)) {
         if (freshHistory) historyLease_.release();
         if (freshDma) lease_.release();
         status_ = DataStatus::Uncalibrated;
@@ -152,7 +152,11 @@ bool CaptureDma::start(FrameMetadata metadata, const FrontendSettings &settings,
     }
     __HAL_RCC_DMA1_CLK_ENABLE();
     __HAL_RCC_DMA2_CLK_ENABLE();
+#if OPENOSC_BOARD == 152
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+#else
     __HAL_RCC_GPIOD_CLK_ENABLE();
+#endif
     __HAL_RCC_AHBSRAM1_CLK_ENABLE();
     __HAL_RCC_AHBSRAM2_CLK_ENABLE();
     __HAL_RCC_TIM3_CLK_ENABLE();
@@ -163,7 +167,11 @@ bool CaptureDma::start(FrameMetadata metadata, const FrontendSettings &settings,
     if (!clock_.running()) {
         GPIO_InitTypeDef gpio{};
         gpio.Pin=GPIO_PIN_All; gpio.Mode=GPIO_MODE_INPUT; gpio.Pull=GPIO_NOPULL;
+#if OPENOSC_BOARD == 152
+        HAL_GPIO_Init(GPIOB,&gpio);
+#else
         HAL_GPIO_Init(GPIOD,&gpio);
+#endif
         clock_.start(timing.prescaler, timing.period, TimerClock::apb2(), interleaved); // At the plan: never faster.
     }
     TIM3->CR1 = 0;
@@ -225,8 +233,13 @@ bool CaptureDma::start(FrameMetadata metadata, const FrontendSettings &settings,
     for (unsigned i = 0; i < 4; ++i) {
         auto *stream = streams[i];
         mux[i]->CCR = 23 + i;
-        // One channel reads its own ADC byte: GPIOD bits 0-7 are CH1, 8-15 CH2.
-        stream->PAR = uint32_t(reinterpret_cast<uintptr_t>(&GPIOD->IDR)) + (bytes && buffer.byteChannel == Channel::Ch2 ? 1U : 0U);
+        // One channel reads its own ADC byte, CH1 on bits 0–7 and CH2 on bits 8–15.
+#if OPENOSC_BOARD == 152
+        constexpr uint32_t adcBus = GPIOB_BASE + offsetof(GPIO_TypeDef, IDR);
+#else
+        constexpr uint32_t adcBus = GPIOD_BASE + offsetof(GPIO_TypeDef, IDR);
+#endif
+        stream->PAR = adcBus + (bytes && buffer.byteChannel == Channel::Ch2 ? 1U : 0U);
         stream->M0AR = uint32_t(reinterpret_cast<uintptr_t>(buffer.lanes[i]));
         // A lane longer than NDTR alternates between two segment registers (DBM).
         if (doubleBuffered) stream->M1AR = uint32_t(reinterpret_cast<uintptr_t>(buffer.lanes[i])) + buffer.segmentBytes();

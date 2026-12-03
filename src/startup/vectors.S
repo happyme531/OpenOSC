@@ -43,7 +43,11 @@ core_reserved           /* 7..10 */
 .word Default_Handler   /* SVCall */
 .word Default_Handler   /* DebugMonitor */
 .word 0                 /* 13 */
+#if OPENOSC_BOARD == 152 && defined(OPENOSC_APPLICATION)
+.word PendSV_Handler
+#else
 .word Default_Handler   /* PendSV */
+#endif
 .word SysTick_Handler
 .rept 77                /* IRQ 0..76 */
 .word Default_Handler

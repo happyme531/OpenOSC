@@ -1,7 +1,9 @@
 #include "openosc/application/controller.hpp"
+#include "openosc/platform/recovery_request.hpp"
 
 namespace openosc {
 void ApplicationController::recoveryFromSettings(uint32_t) {
+    if (!RecoveryRequest::available()) return;
     if (recoveryPending_ || shutdownSequence_.active()) return; // Keep an accepted SCPI request through the handoff.
     recoveryInstall_[0] = 0;
     confirmShutdown(ShutdownAction::Recovery);

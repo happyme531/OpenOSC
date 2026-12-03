@@ -57,7 +57,7 @@ CounterReading CounterLadder::decide(const CounterSample (&w)[Steps],uint32_t ke
     if (kernelHz && 2*raw.hertz*3>kernelHz) return reading(raw,CounterQuality::Unverified,0);
     return reading(raw,CounterQuality::Uncertain,0);
 }
-bool CounterWindow::observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now) {
+bool CounterWindow::observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now,bool secondCounter) {
     if (!clock_) return false;
     // The time counter is 32-bit. A long foreground stall must not masquerade as a
     // shorter window after one or more complete counter wraps: the cycle starts over.
@@ -73,12 +73,13 @@ bool CounterWindow::observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t
     if (us>StaleUs) { begin(counts,cycles,now,clock_,kernelHz_); return true; }
     uint32_t edges[2];
     for (unsigned c=0;c<2;++c) edges[c]=counts[c]-counts_[c];
-    if (us<MaximumUs && std::min(edges[0],edges[1])<TargetEdges) return false;
-    for (unsigned c=0;c<2;++c) windows_[c][step_]={double(edges[c])*clock_/elapsed,edges[c],uint32_t(us),at_,now};
+    if (us<MaximumUs && (edges[0]<TargetEdges || (secondCounter && edges[1]<TargetEdges))) return false;
+    const unsigned counters = secondCounter ? 2 : 1;
+    for (unsigned c=0;c<counters;++c) windows_[c][step_]={double(edges[c])*clock_/elapsed,edges[c],uint32_t(us),at_,now};
     if (++step_==CounterLadder::Steps) {
         step_=0;
         for (unsigned c=0;c<2;++c)
-            snapshot_.channels[c]=rebased_&(1U<<c) ? CounterReading{} : CounterLadder::decide(windows_[c],kernelHz_);
+            snapshot_.channels[c]=c>=counters || (rebased_&(1U<<c)) ? CounterReading{} : CounterLadder::decide(windows_[c],kernelHz_);
         rebased_=0;
         ++snapshot_.sequence;
     }

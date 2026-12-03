@@ -19,6 +19,7 @@ instrument, the SCPI reference, troubleshooting and pages for contributors.
 
 > **Status:** work in progress. ZT703S is the main development and test device.
 > **ZT706S:** I don't have one. Users run it, but many features are untested on that model.
+> **VC152S** has an experimental port installed through SWD. See the [VC152S build and recovery notes](docs/VC152S.md).
 > **Clones of the ZT703S and ZT706S** should work too: install the files for the model they are based on.
 > If something does not work on a clone, please [open an issue](https://github.com/bve/OpenOSC/issues/new/choose).
 

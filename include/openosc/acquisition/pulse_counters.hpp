@@ -1,11 +1,12 @@
 #pragma once
 #include "openosc/acquisition/counter_window.hpp"
+#include "openosc/acquisition/frame.hpp"
 #include "openosc/acquisition/reciprocal_counter.hpp"
 #include "openosc/platform/resources.hpp"
 
 namespace openosc::scope {
-// The comparators' hardware counters: CH1 on TIM2 (PA15, AF1: TIM2_ETR and TIM2_CH1), CH2 on TIM4
-// (PE0, ETR), windows on TIM5's microseconds. With timed(true) a slow CH1 is timed instead
+// TIM2 counts PA15 (ETR), TIM4 counts PE0 on ZT703S/706S, and TIM5 supplies the time reference.
+// VC152S routes its selected comparator to TIM2. With timed(true) a slow TIM2 input is timed instead
 // (ReciprocalPolicy): TIM2 leaves its ETR count for input capture on TI1 and its interrupt logs the
 // edges (EdgeLog). CH2's count and windows go on unchanged. With timed(false), the default, TIM2
 // never leaves its ETR count and has no interrupt.
@@ -19,7 +20,10 @@ public:
     void stop();
     void invalidate(uint32_t now);
     void service(uint32_t now);
-    void timed(bool on); // Timed edges for CH1 below 5 kHz; kept across stop() and start().
+#if OPENOSC_BOARD == 152
+    void route(Channel source, bool settling, uint32_t now);
+#endif
+    void timed(bool on); // Timed TIM2 edges below 5 kHz; kept across stop() and start().
     bool timing() const { return policy_.timing(); }
     const CounterSnapshot &snapshot() const { return snapshot_; }
 private:
@@ -30,6 +34,13 @@ private:
     void serviceTimed(uint32_t now);
     void leave(ReciprocalPolicy::Event why,uint32_t now);
     void publish(unsigned channels);
+    unsigned tim2Channel() const {
+#if OPENOSC_BOARD == 152
+        return unsigned(source_);
+#else
+        return 0;
+#endif
+    }
     uint32_t kernelHz_=0; // f_CK_INT of TIM2/TIM4.
     static void interrupt();
     static void capture();
@@ -41,7 +52,12 @@ private:
     EdgeLog log_; // Written by capture() while timing.
     CounterSnapshot snapshot_;
     uint32_t polledAt_=0;
+#if OPENOSC_BOARD == 152
+    Channel source_ = Channel::Ch1;
+    bool settling_ = false;
+#else
     volatile uint32_t high_=0;
+#endif
     bool timed_=false;
 };
 } // namespace openosc::scope

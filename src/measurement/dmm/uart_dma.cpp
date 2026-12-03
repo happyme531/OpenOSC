@@ -16,17 +16,31 @@ bool UartDma::start() {
         status_ = DataStatus::Busy;
         return false;
     }
-    __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_DMA1_CLK_ENABLE();
     __HAL_RCC_UART5_CLK_ENABLE();
+#if OPENOSC_BOARD == 152
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+#else
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+#endif
     __HAL_RCC_AHBSRAM1_CLK_ENABLE();
     GPIO_InitTypeDef gpio{};
-    gpio.Pin = GPIO_PIN_12 | GPIO_PIN_13;
     gpio.Mode = GPIO_MODE_AF_PP;
     gpio.Pull = GPIO_PULLUP;
     gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+#if OPENOSC_BOARD == 152
+    // Factory UART5 MSP at 0x0802B234: PC12 TX and PD2 RX, both AF8.
+    gpio.Pin = GPIO_PIN_12;
+    gpio.Alternate = GPIO_AF8_UART5;
+    HAL_GPIO_Init(GPIOC, &gpio);
+    gpio.Pin = GPIO_PIN_2;
+    HAL_GPIO_Init(GPIOD, &gpio);
+#else
+    gpio.Pin = GPIO_PIN_12 | GPIO_PIN_13;
     gpio.Alternate = GPIO_AF14_UART5;
     HAL_GPIO_Init(GPIOB, &gpio);
+#endif
     RCC_PeriphCLKInitTypeDef clock{};
     clock.PeriphClockSelection = RCC_PERIPHCLK_UART5;
     clock.Usart234578ClockSelection = RCC_USART234578CLKSOURCE_D2PCLK1;

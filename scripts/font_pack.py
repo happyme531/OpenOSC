@@ -214,8 +214,8 @@ def external_source(face, kept, indices, allowed=None):
     """The face's C file with its resident bitmaps and the others' places in the pack: the glyph
     descriptors' metrics, the character maps, line metrics and bitmap format exactly as generated."""
     loader = f"openosc_{face.name}_loader"
-    note = (f"/*Generated from src/ui/fonts/{face.name}.c by scripts/font_pack.py: do not edit. The bitmaps of\n"
-            f" *English, the default symbols and the languages' own names; the others are in the font pack\n"
+    note = (f"/*Generated from src/ui/fonts/{face.name}.c by scripts/font_pack.py: do not edit. Resident\n"
+            f" *bitmaps are below; the others, when present, are in the font pack\n"
             f" *(bitmap_index with bit 19 set), read by LVGL's glyph loader {loader} (src/ui/external_fonts/).\n"
             f" *Padded: LVGL's RLE reader may look one byte past a glyph.*/\n"
             f"const uint8_t openosc_{face.name}_resident[] = {{\n{c_bytes(kept + bytes(4))}\n}};\n"
@@ -312,12 +312,14 @@ def header_source(faces, splits, data, resident, locales=None):
     return "\n".join(lines)
 
 
-def generate(output, names=None, folder=FONTS, locales=None):
+def generate(output, names=None, folder=FONTS, locales=None, embed_locales=False):
     """Writes the firmware's files to `output` (only those whose content changed); returns the pack."""
     faces = load(names, folder)
     languages = locales if locales is not None else i18n.load()
     resident = resident_characters(languages)
     allowed = resident.union(*(used_characters(locale) for locale in languages)) if locales is not None else None
+    if embed_locales:
+        resident.update(*(used_characters(locale) for locale in languages))
     splits = [face.split(resident, allowed) for face in faces]
     data = b""
     if any(external for _, external, _ in splits):

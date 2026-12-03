@@ -56,6 +56,8 @@ def check_version(encoded):
 
 def check_payload(payload, board):
     """The program's size and vectors as Recovery checks them (ImageValidator::header, vectors)."""
+    if board.factory_application:
+        raise ValueError(f"{board.name} uses a raw application image")
     if not 8 <= len(payload) <= board.max_payload:
         raise ValueError("application does not fit in the application region")
     sp, pc = struct.unpack_from("<II", payload)
@@ -172,7 +174,7 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--version", required=True)
-    parser.add_argument("--board", required=True, choices=board_config.available())
+    parser.add_argument("--board", required=True, choices=tuple(board.id for board in board_config.recovery_boards()))
     parser.add_argument("--fonts", type=Path, help="font pack (scripts/font_pack.py): write format 2")
     args = parser.parse_args()
     board = board_config.load(args.board)

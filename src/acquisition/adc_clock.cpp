@@ -41,7 +41,12 @@ void AdcClock::start(uint16_t prescaler, uint16_t period, uint32_t timerHz, bool
     TIM1->CCER=outputs(timerHz, prescaler, period, interleaved);
     TIM1->BDTR=TIM_BDTR_MOE;
     TIM1->EGR=TIM_EGR_UG; TIM1->CNT=0; TIM1->SR=0;
-    clockPin(GPIOE,GPIO_PIN_9); clockPin(GPIOA,GPIO_PIN_10);
+#if OPENOSC_BOARD == 152
+    clockPin(GPIOA,GPIO_PIN_8);
+#else
+    clockPin(GPIOE,GPIO_PIN_9);
+#endif
+    clockPin(GPIOA,GPIO_PIN_10);
     TIM1->CR1=TIM_CR1_ARPE|TIM_CR1_CEN;
     settle(prescaler, period);
     running_=true;

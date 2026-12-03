@@ -16,7 +16,7 @@ import board_config  # noqa: E402
 import font_pack  # noqa: E402
 import package_image as pi  # noqa: E402
 
-BOARDS = [board_config.load(name) for name in board_config.available()]
+BOARDS = board_config.recovery_boards()
 
 
 def program(size=4096):
@@ -87,6 +87,11 @@ class Bundle(unittest.TestCase):
             pi.bundle(self.image[:-1], [], self.board)
         with self.assertRaises(ValueError): # Data Recovery's font header check refuses.
             pi.bundle(self.image, [(pi.RESOURCE_FONTS, b"OSCFONT1" + bytes(100))], self.board)
+
+    def test_factory_application_has_no_recovery_package(self):
+        board = board_config.load("vc152s")
+        with self.assertRaisesRegex(ValueError, "raw application image"):
+            pi.package(program(), "1.2.3", board)
 
     def test_image_checked_as_recovery_checks_it(self):
         def sealed(edit):

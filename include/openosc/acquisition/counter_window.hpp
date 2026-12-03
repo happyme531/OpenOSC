@@ -73,7 +73,7 @@ public:
     static CounterReading decide(const CounterSample (&windows)[Steps],uint32_t kernelHz);
 };
 // The counter windows of both channels, on the reference timer (clock ticks per second): a window
-// lasts at least MinimumUs and ends at MaximumUs or once both channels counted TargetEdges, so a
+// lasts at least MinimumUs and ends at MaximumUs or once each physical counter counted TargetEdges, so a
 // cycle takes 0.1 s for fast signals and 1 s for slow ones (or none). After observe() reports the
 // end of a window the owner sets filter() on both counters and restart()s the window from counts
 // read after that change: a window never spans a filter change. A completed cycle updates the
@@ -97,7 +97,7 @@ public:
     // the other channel's windows go on, and the cycle under way states no reading of channel c.
     void rebase(unsigned channel,uint32_t count) { counts_[channel]=count; rebased_|=uint8_t(1U<<channel); }
     // True when a window ended (or a stall started the cycle over): set filter(), then restart().
-    bool observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now);
+    bool observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now,bool secondCounter=true);
     uint8_t filter() const { return CounterLadder::Filters[step_]; }
     const CounterSnapshot &snapshot() const { return snapshot_; }
     // With IRQ masked, a pending UIF means the software high word has not

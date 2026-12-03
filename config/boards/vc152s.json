@@ -1,0 +1,9 @@
+{
+  "id": "vc152s",
+  "name": "VC152S",
+  "model": 152,
+  "image_board_id": "0x32353153",
+  "flash_end": "0x08200000",
+  "factory_application": true,
+  "default_language": "zh-CN"
+}

@@ -344,7 +344,17 @@ void ApplicationController::powerOff(uint32_t now) {
     confirmAction_=ShutdownAction::PowerOff; requestShutdown(now);
 }
 void ApplicationController::onKeys(const KeyEvents& events, uint32_t now) {
+#if OPENOSC_BOARD == 152
+    uint32_t keys = events.shortPress | events.repeat;
+    if (keys & Keypad::RunStop)
+        keys |= state_.mode == MeasurementMode::Multimeter ? Keypad::Relative : Keypad::HoldSave;
+    if (keys & Keypad::Back) {
+        const bool scopeZoom = state_.mode == MeasurementMode::Oscilloscope && focus_ == plot::Focus::Zoom;
+        if (state_.settingsOpen || panel_ != Panel::None || scopeZoom) keys |= Keypad::F4;
+    }
+#else
     const uint32_t keys = events.shortPress | events.repeat;
+#endif
     navigator_.repeats(events.repeat & ~events.shortPress);
     navigator_.leftStep(prefs_.menuLeftStep);
     if (shutdown_ != Shutdown::None || recoveryPending_) return;

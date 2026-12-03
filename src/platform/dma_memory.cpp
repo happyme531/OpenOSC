@@ -22,6 +22,12 @@ void DmaMemory::initialize() {
         MPU->RBAR = regions[i].address;
         MPU->RASR = (1U << 28) | (3U << 24) | (1U << 19) | (1U << 18) | (regions[i].size << 1) | 1U;
     }
+#if OPENOSC_BOARD == 152
+    // The FMC addresses are LCD registers. Every halfword store must reach the bus.
+    MPU->RNR = 3;
+    MPU->RBAR = 0x60000000;
+    MPU->RASR = (1U << 28) | (3U << 24) | (1U << 18) | (17U << 1) | 1U;
+#endif
     MPU->CTRL = MPU_CTRL_PRIVDEFENA_Msk | MPU_CTRL_ENABLE_Msk;
     __DSB();
     __ISB();

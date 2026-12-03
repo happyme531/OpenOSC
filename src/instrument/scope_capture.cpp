@@ -525,7 +525,9 @@ bool DataAccess::activateScope() {
     if (scopeHeld_) {
         auto frontend = appliedFrontend(request_);
         if (!factoryInterleave()) frontend.rangeBoost = false;
-        if (!frontend_.scope(frontend, request_.trigger.comparatorLevel())) { active_=false; status_=DataStatus::Uncalibrated; return false; }
+        if (!frontend_.scope(frontend, request_.trigger.comparatorLevel(), request_.trigger.channel)) {
+            active_=false; status_=DataStatus::Uncalibrated; return false;
+        }
         if (!zeroBusy()) counters_.start();
         return true;
     }

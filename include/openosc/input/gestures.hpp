@@ -3,7 +3,7 @@
 
 namespace openosc {
 struct KeyEvents {
-    // Keypad masks (13 keys, bits 0..12): 16 bits each, so KeyInput's queue of 128 stays at its size.
+    // Keypad masks: 16 bits each, so KeyInput's queue of 128 stays at its size.
     using Mask = uint16_t;
     Mask shortPress = 0;
     Mask longPress = 0;
@@ -44,7 +44,11 @@ private:
     struct Button {
         uint32_t changedAt = 0, pressedAt = 0, repeatAt = 0, qualifyAt = 0, rawAt = 0, holdAt = 0;
         bool candidate = false, down = false, armed = false, emitted = false, shortless = false, qualified = false;
+#if OPENOSC_BOARD == 152
+    } buttons_[15];
+#else
     } buttons_[13];
+#endif
     static unsigned index(uint32_t bit) { unsigned i = 0; while (i < 31 && !(bit & (1U << i))) ++i; return i; }
     bool initialized_ = false;
 };

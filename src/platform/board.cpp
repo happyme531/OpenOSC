@@ -76,6 +76,9 @@ bool Board::initialize(bool keepBootDisplay) {
 
 #ifdef OPENOSC_APPLICATION
 void Board::configurePe10(bool generatorMode) {
+#if OPENOSC_BOARD == 152
+    (void)generatorMode; // PE10 is an FMC LCD data pin.
+#else
     // Factory main drives PE10 high without a pull. Only the ZT706S GEN image
     // (240680FC) drives it low with a pull-up. The external circuit is unknown.
     const bool low = board::Current::Pe10LowInGenerator && generatorMode;
@@ -86,6 +89,7 @@ void Board::configurePe10(bool generatorMode) {
     gpio.Pull = low ? GPIO_PULLUP : GPIO_NOPULL;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOE, &gpio);
+#endif
 }
 #endif
 
