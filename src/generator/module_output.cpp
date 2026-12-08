@@ -30,9 +30,6 @@ static_assert(sizeof tables == 2 * sizeof(ArbitraryBanks::Table), "One bank a ta
 constexpr uint32_t BaudRate = 9600;
 constexpr unsigned Priority = 7; // Below the capture DMA (5) and USB (4): a byte has ~1 ms.
 constexpr uint32_t Errors = USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE | USART_ISR_PE;
-// VC152S factory 0803A118 sends the frame without reading USART3's response.
-constexpr auto Completion = OPENOSC_BOARD == 152 ? ModuleLink::Completion::Transmitted
-                                                : ModuleLink::Completion::Acknowledge;
 #if OPENOSC_BOARD == 152
 // PA6 is the separate probe-compensation contact (factory 0802BF74), independent of GEN OUT.
 bool setProbeCompensation(bool enabled) {
@@ -96,7 +93,7 @@ void interrupt() {
 } // namespace
 
 ModuleOutput::ModuleOutput(PeripheralResources &)
-    : banks_(tables), link_(*new (linkStorage) ModuleLink(Completion)) {}
+    : banks_(tables), link_(*new (linkStorage) ModuleLink) {}
 bool ModuleOutput::start() {
     if (running_) return true;
     __HAL_RCC_GPIOC_CLK_ENABLE();
@@ -118,7 +115,7 @@ bool ModuleOutput::start() {
     wire.tail.store(wire.head.load(std::memory_order_relaxed), std::memory_order_relaxed); // The interrupt is not attached yet.
     if (!Interrupts::attach(USART3_IRQn, interrupt, Priority)) { portFailed_ = true; return false; }
     USART3->CR1 = USART_CR1_TE | USART_CR1_UE;
-    if constexpr (Completion == ModuleLink::Completion::Acknowledge)
+    if constexpr (ModuleLink::BoardCompletion == ModuleLink::Completion::Acknowledge)
         USART3->CR1 |= USART_CR1_RE | USART_CR1_RXNEIE_RXFNEIE;
     running_ = true; portFailed_ = false; onWire_ = false;
     return true;

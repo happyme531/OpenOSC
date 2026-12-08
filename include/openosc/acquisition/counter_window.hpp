@@ -1,4 +1,5 @@
 #pragma once
+#include "openosc/acquisition/frame.hpp"
 #include <cstdint>
 
 namespace openosc::scope {
@@ -97,7 +98,7 @@ public:
     // the other channel's windows go on, and the cycle under way states no reading of channel c.
     void rebase(unsigned channel,uint32_t count) { counts_[channel]=count; rebased_|=uint8_t(1U<<channel); }
     // True when a window ended (or a stall started the cycle over): set filter(), then restart().
-    bool observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now,bool secondCounter=true);
+    bool observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now,Channel tim2Source=Channel::Ch1);
     uint8_t filter() const { return CounterLadder::Filters[step_]; }
     const CounterSnapshot &snapshot() const { return snapshot_; }
     // With IRQ masked, a pending UIF means the software high word has not

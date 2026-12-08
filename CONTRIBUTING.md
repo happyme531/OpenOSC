@@ -20,7 +20,7 @@ Before opening an issue, search the existing issues and discussions.
 
 A good bug report lets someone else see the same problem. Please include:
 
-- the device model (ZT703S or ZT706S);
+- the device model (ZT703S, ZT706S or VC152S);
 - the firmware version from **Settings → About**, or the release you installed;
 - the performance profile (200/100, 280/140 or 360/90);
 - what you did, what you expected and what happened instead;
@@ -46,7 +46,7 @@ Install [PlatformIO](https://platformio.org/), then run:
 pio run
 ```
 
-This builds Recovery and the firmware for both devices. See [Building](README.md#building) for the
+This builds Recovery and the firmware for all three instruments. See [Building](README.md#building) for the
 output files. To build one device only, run `pio run -e recovery -e firmware` (ZT703S).
 
 The board definitions live in `config/boards/*.json`. After changing one, regenerate the derived
@@ -66,6 +66,9 @@ on your computer, without a device:
 
 ```sh
 pio test -e native
+pio test -e native_zt706s
+pio test -e native_vc152s
+pio test -e native_ui
 ```
 
 A host C++ compiler (GCC or Clang) is needed. `pio run` does not build the tests. To add a suite,
@@ -76,7 +79,7 @@ in `platformio.ini`.
 
 1. For anything larger than a small fix, open an issue first so we can agree on the approach.
 2. Keep each pull request focused on one change.
-3. Make sure `pio run` builds all four environments without new warnings.
+3. Make sure `pio run` builds all six instrument environments without new warnings.
 4. Test on hardware when the change affects the device behaviour, and say which model you used.
    If you could not test, say so.
 5. Follow the style of the surrounding code: C++17, no exceptions, no RTTI and no heap

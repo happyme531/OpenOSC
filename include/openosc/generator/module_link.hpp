@@ -15,7 +15,8 @@ namespace openosc::generator {
 class ModuleLink {
 public:
     enum class Completion : uint8_t { Acknowledge, Transmitted };
-    explicit ModuleLink(Completion completion = Completion::Acknowledge) : completion_(completion) {}
+    static constexpr Completion BoardCompletion = OPENOSC_BOARD == 152 ? Completion::Transmitted : Completion::Acknowledge;
+    explicit ModuleLink(Completion completion = BoardCompletion) : completion_(completion) {}
     static constexpr unsigned Attempts = 3;
     static constexpr uint32_t TransmitMs = 1100;     // Twice the frame's wire time: beyond it the UART is stuck.
     static constexpr uint32_t AcknowledgeMs = 300;

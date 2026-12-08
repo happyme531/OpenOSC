@@ -57,7 +57,8 @@ CounterReading CounterLadder::decide(const CounterSample (&w)[Steps],uint32_t ke
     if (kernelHz && 2*raw.hertz*3>kernelHz) return reading(raw,CounterQuality::Unverified,0);
     return reading(raw,CounterQuality::Uncertain,0);
 }
-bool CounterWindow::observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now,bool secondCounter) {
+bool CounterWindow::observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t now,Channel tim2Source) {
+    constexpr bool secondCounter = OPENOSC_BOARD != 152;
     if (!clock_) return false;
     // The time counter is 32-bit. A long foreground stall must not masquerade as a
     // shorter window after one or more complete counter wraps: the cycle starts over.
@@ -78,8 +79,11 @@ bool CounterWindow::observe(const uint32_t (&counts)[2],uint32_t cycles,uint32_t
     for (unsigned c=0;c<counters;++c) windows_[c][step_]={double(edges[c])*clock_/elapsed,edges[c],uint32_t(us),at_,now};
     if (++step_==CounterLadder::Steps) {
         step_=0;
-        for (unsigned c=0;c<2;++c)
-            snapshot_.channels[c]=c>=counters || (rebased_&(1U<<c)) ? CounterReading{} : CounterLadder::decide(windows_[c],kernelHz_);
+        for (auto &reading : snapshot_.channels) reading={};
+        for (unsigned c=0;c<counters;++c) {
+            const unsigned channel = secondCounter ? c : unsigned(tim2Source);
+            if (!(rebased_&(1U<<c))) snapshot_.channels[channel]=CounterLadder::decide(windows_[c],kernelHz_);
+        }
         rebased_=0;
         ++snapshot_.sequence;
     }

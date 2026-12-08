@@ -139,7 +139,7 @@ void PulseCounters::service(uint32_t now) {
     polledAt_=now;
     const uint32_t sequence=window_.snapshot().sequence;
     uint32_t counts[2]; uint32_t cycles=read(counts);
-    if (window_.observe(counts,cycles,now,OPENOSC_BOARD != 152)) {
+    if (window_.observe(counts,cycles,now,tim2Channel())) {
         // The next window, at its filter level, from counts taken after the change.
         filter(window_.filter());
         cycles=read(counts);
@@ -167,16 +167,17 @@ void PulseCounters::cycle(uint32_t now) {
     const CounterSnapshot &gate=window_.snapshot();
 #if OPENOSC_BOARD == 152
     if (policy_.timing()) return;
-    const unsigned channel = tim2Channel();
+    const unsigned channel = unsigned(tim2Channel());
     const unsigned updates = 1U << channel;
 #else
     snapshot_.channels[1]=gate.channels[1];
     if (policy_.timing()) { publish(2); return; } // CH1's gate windows count the capture's edges.
     constexpr unsigned channel = 0, updates = 3;
 #endif
-    snapshot_.channels[channel]=policy_.gate(gate.channels[0],now);
+    const auto &reading = gate.channels[channel];
+    snapshot_.channels[channel]=policy_.gate(reading,now);
     publish(updates);
-    if (policy_.enters(gate.channels[0],now)) enter(gate.channels[0],now);
+    if (policy_.enters(reading,now)) enter(reading,now);
 }
 void PulseCounters::enter(const CounterReading &gate,uint32_t now) {
     TIM2->DIER=0;
@@ -203,7 +204,7 @@ void PulseCounters::serviceTimed(uint32_t now) {
     }
     const auto event=policy_.step(window,now);
     if (event==ReciprocalPolicy::Event::Reading || event==ReciprocalPolicy::Event::Fast) {
-        const unsigned channel = tim2Channel();
+        const unsigned channel = unsigned(tim2Channel());
         snapshot_.channels[channel]=policy_.reading();
         publish(1U << channel);
     }
@@ -217,7 +218,7 @@ void PulseCounters::leave(ReciprocalPolicy::Event why,uint32_t now) {
     uint32_t counts[2]; read(counts);
     window_.rebase(0,counts[0]);
     if (why==ReciprocalPolicy::Event::Fast) return; // Its last reading stands.
-    const unsigned channel = tim2Channel();
+    const unsigned channel = unsigned(tim2Channel());
     snapshot_.channels[channel]=policy_.stated();
     publish(1U << channel);
 }

@@ -34,11 +34,11 @@ private:
     void serviceTimed(uint32_t now);
     void leave(ReciprocalPolicy::Event why,uint32_t now);
     void publish(unsigned channels);
-    unsigned tim2Channel() const {
+    Channel tim2Channel() const {
 #if OPENOSC_BOARD == 152
-        return unsigned(source_);
+        return source_;
 #else
-        return 0;
+        return Channel::Ch1;
 #endif
     }
     uint32_t kernelHz_=0; // f_CK_INT of TIM2/TIM4.
