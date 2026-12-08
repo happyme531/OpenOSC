@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read, install and restore the VC152S application through CMSIS-DAP.
+"""Program and verify development images on a VC152S test unit through CMSIS-DAP.
 
 The factory block at 0x08000000–0x0801FFFF stays outside every erase range.
 """

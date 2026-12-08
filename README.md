@@ -19,7 +19,7 @@ instrument, the SCPI reference, troubleshooting and pages for contributors.
 
 > **Status:** work in progress. ZT703S is the main development and test device.
 > **ZT706S:** I don't have one. Users run it, but many features are untested on that model.
-> **VC152S** has an experimental port installed through SWD. See the [VC152S build and recovery notes](docs/VC152S.md).
+> **VC152S** has an experimental application port. USB installation and updates are under investigation. See the [VC152S development notes](docs/VC152S.md).
 > **Clones of the ZT703S and ZT706S** should work too: install the files for the model they are based on.
 > If something does not work on a clone, please [open an issue](https://github.com/bve/OpenOSC/issues/new/choose).
 
@@ -217,7 +217,7 @@ modifies it. OpenOSC is installed on top of it in two parts:
 
 ## Installation
 
-Installation takes two steps. First, the Recovery bootloader is installed through the device's
+Installation on the ZT703S and ZT706S takes two steps. First, the Recovery bootloader is installed through the device's
 standard firmware update mechanism. Then Recovery installs the OpenOSC firmware.
 The same steps, with more detail, are in the wiki: [Installation](https://github.com/bve/OpenOSC/wiki/Installation)
 and [Updating](https://github.com/bve/OpenOSC/wiki/Updating).
