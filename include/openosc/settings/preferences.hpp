@@ -54,9 +54,8 @@ struct Preferences {
     uint32_t generatorArbitraryRate = 1024000;
     bool menuLeftStep = false; // Settings > Display > Left key in menus. Uses the padding before generatorMillihertz.
     MenuContrast menuContrast = MenuContrast::Theme; // Settings > Display > Menu contrast (GitHub #44). The same padding.
-    // Settings > Language: the i18n language index (i18n::find of settings.json display.language;
-    // absent in older files, or unknown: English). The same padding.
-    uint8_t language = 0;
+    // Older settings without a language adopt the board's default.
+    uint8_t language = i18n::DefaultLanguage;
     // Settings > Display > DMM: remember function (GitHub #228). F1-F4 from another key's group return to
     // that group's last function instead of its first. Uses the last byte of padding before generatorMillihertz.
     bool meterRememberFunction = false;

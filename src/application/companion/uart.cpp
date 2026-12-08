@@ -67,6 +67,9 @@ bool Uart::probeOwnsClock() const { return GPIOA->IDR & Tx; }
 bool Uart::debugAllowed() { return (FLASH->OPTSR_CUR & FLASH_OPTSR_RDP) == OB_RDP_LEVEL_0; }
 
 bool Uart::open() {
+#if OPENOSC_BOARD == 152
+    return false; // The TX DMA writes the byte that also drives the scope's PA9 coupling output.
+#endif
     if (owner_ == this) return true;
     if (owner_ || (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk)) return false;
     __HAL_RCC_GPIOA_CLK_ENABLE();

@@ -19,6 +19,11 @@ public:
                 unsigned base = 10, uint16_t color = White);
     void progress(const char* stage, uint32_t done, uint32_t total);
     void present();
+#if OPENOSC_BOARD == 152
+    static void writeFrame(const void *frame);
+    static void stopPanel();
+    static bool panelActive();
+#endif
     // A stalled controller: reset (its memory reads stop) and set up again scanning `frame`.
     static bool restart(const void *frame);
 private:

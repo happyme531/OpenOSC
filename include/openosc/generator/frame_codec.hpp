@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace openosc::generator {
-// Offline 706S wire format. It does not configure the 703S power-button pin as USART3.
+// Wire format shared by the ZT706S and VC152S waveform modules.
 class SerialFrameCodec {
 public:
     static constexpr size_t Bytes = 512, MaximumSamples = 255;

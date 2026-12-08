@@ -1,5 +1,6 @@
 #include "openosc/instrument/data_access.hpp"
 #include "openosc/generator/control_bits.hpp"
+#include "openosc/platform/board.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -54,7 +55,15 @@ void DataAccess::serviceStreams(uint32_t now) {
     followMeterGenerator(); // Before the frame starts: an ON asked under the DMM has its bits first.
     generator_.service();
     followBusLoad(); // After a generator fault too: the plans follow the bus load it leaves.
-    if (active_ && !stopping_ && scopeEnabled()) counters_.service(now);
+    if (active_ && !stopping_ && scopeEnabled()) {
+#if OPENOSC_BOARD == 152
+        const auto counterNow = Board::milliseconds();
+        counters_.route(frontend_.triggerSource(), frontend_.unsettledMs(counterNow) != 0, counterNow);
+        counters_.service(counterNow);
+#else
+        counters_.service(now);
+#endif
+    }
     uart_.service(now);
     capture_.service(now);
     store_.service(now);

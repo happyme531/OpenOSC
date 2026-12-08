@@ -30,7 +30,11 @@ bool TriggerGate::prepare(const TriggerSettings &settings,Rational rate,uint32_t
         !resources_.acquire(PeripheralResources::ScopeTrigger,lease_)) return false;
     preTicks_+=uint64_t(clock_)*(uint64_t(settleMs)+settings.videoSearchMs())/1000;
     settings_=settings;
+#if OPENOSC_BOARD == 152
+    line_=1U<<15; // The analog selector routes either comparator to PA15.
+#else
     line_=settings_.channel==Channel::Ch1 ? 1U<<15 : 1U;
+#endif
     configureLines();
     prepared_=true;
     return true;
@@ -42,7 +46,9 @@ void TriggerGate::configureLines() {
     __HAL_RCC_TIM14_CLK_ENABLE(); __HAL_RCC_SYSCFG_CLK_ENABLE();
     // Comparator pads are also the external-clock inputs for TIM2/TIM4.
     // EXTI routing does not change their GPIO alternate-function configuration.
+#if OPENOSC_BOARD != 152
     SYSCFG->EXTICR[0]=(SYSCFG->EXTICR[0]&~15U)|4U; // PE0, CH2
+#endif
     SYSCFG->EXTICR[3]&=~(15U<<12); // PA15, CH1
     EXTI->IMR1&=~Lines;
     // Factory mapping is inverted at the comparator pad: analog rising -> GPIO falling. A qualified

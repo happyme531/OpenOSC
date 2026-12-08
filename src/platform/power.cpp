@@ -26,13 +26,18 @@ void PowerControl::backlight(bool enabled) {
     TIM15->PSC = backlightPrescaler(); TIM15->ARR = 999;
     TIM15->CCMR1 = (6U << 4) | TIM_CCMR1_OC1PE;
     // PA1 AF4 is CH1N; enabling CH1 does not drive the backlight pin.
-    TIM15->CCER = TIM_CCER_CC1NE; TIM15->BDTR = TIM_BDTR_MOE;
+#if OPENOSC_BOARD == 152
+    // VC152S lights the panel when PA1 is high. Invert CH1N so CCR1=0 is dark.
+    TIM15->CCER = TIM_CCER_CC1NE | TIM_CCER_CC1NP;
+#else
+    TIM15->CCER = TIM_CCER_CC1NE;
+#endif
+    TIM15->BDTR = TIM_BDTR_MOE;
     TIM15->CCR1 = enabled ? 650 : 0;
     TIM15->EGR = TIM_EGR_UG; TIM15->CR1 = TIM_CR1_CEN | TIM_CR1_ARPE;
 }
 namespace {
-// The power key as a plain input without pull, as the factory configures it (PC10 on the ZT703S, PA6 on
-// the ZT706S). Recovery has not set it up (Keypad::initialize does only in the application).
+// The factory power key is a plain input (PA5 on the VC152S, PC10 on the ZT703S, PA6 on the ZT706S).
 constexpr auto PowerKey = board::Current::PowerKey;
 static_assert(PowerKey.pull == board::Pull::None, "The power key is read without a pull");
 GPIO_TypeDef *powerKeyPort() { return PowerKey.pin.port == board::Port::A ? GPIOA : GPIOC; }

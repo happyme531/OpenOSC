@@ -45,7 +45,8 @@ bool Board::initialize(bool keepBootDisplay) {
     // The ZT706S uses PA6 for something else (the power key); its generator is a USART3 module.
     // generatorPin stays at function scope: narrowing it changes the ZT703S stack layout.
     GPIO_InitTypeDef generatorPin;
-    if (board::Current::Features.generator == board::GeneratorDriver::Dac) {
+    // On VC152S the factory can also leave TIM13 or DAC2 driving PA6, the compensation contact.
+    if (board::Current::Features.generator == board::GeneratorDriver::Dac || OPENOSC_BOARD == 152) {
         __HAL_RCC_TIM6_CLK_ENABLE(); __HAL_RCC_TIM13_CLK_ENABLE();
         __HAL_RCC_DAC2_CLK_ENABLE(); __HAL_RCC_BDMA2_CLK_ENABLE();
         TIM6->CR1 = 0; TIM13->CR1 = 0; TIM13->CCER = 0; DAC2->CR = 0;
@@ -62,7 +63,7 @@ bool Board::initialize(bool keepBootDisplay) {
     HAL_Init();
     __enable_irq();
     if (!ClockControl::configure(keepBootDisplay)) { boot_diagnostics.error = 1; return false; }
-#ifdef OPENOSC_APPLICATION
+#if defined(OPENOSC_APPLICATION) || OPENOSC_BOARD == 152
     DmaMemory::initialize();
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     *reinterpret_cast<volatile uint32_t*>(0xe0001fb0) = 0xc5acce55; // Cortex-M7 DWT lock access.
@@ -76,6 +77,9 @@ bool Board::initialize(bool keepBootDisplay) {
 
 #ifdef OPENOSC_APPLICATION
 void Board::configurePe10(bool generatorMode) {
+#if OPENOSC_BOARD == 152
+    (void)generatorMode; // PE10 is an FMC LCD data pin.
+#else
     // Factory main drives PE10 high without a pull. Only the ZT706S GEN image
     // (240680FC) drives it low with a pull-up. The external circuit is unknown.
     const bool low = board::Current::Pe10LowInGenerator && generatorMode;
@@ -86,6 +90,7 @@ void Board::configurePe10(bool generatorMode) {
     gpio.Pull = low ? GPIO_PULLUP : GPIO_NOPULL;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOE, &gpio);
+#endif
 }
 #endif
 

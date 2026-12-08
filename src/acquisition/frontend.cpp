@@ -8,7 +8,30 @@
 namespace openosc::scope {
 namespace {
 constexpr uint16_t MeterPower = 1U << 13;
+#if OPENOSC_BOARD == 152
+constexpr uint16_t ScopePower = 0x1900;
+constexpr uint16_t MeterControl = 0x1801;
+constexpr uint16_t TriggerCh2 = 1U << 9;
+constexpr uint16_t ChannelEnable[2] = {1U << 15, 1U << 14};
+constexpr uint8_t codes[2][11] = {{7, 6, 1, 0, 3, 5, 7, 6, 1, 0, 3}, {7, 5, 3, 0, 1, 6, 7, 5, 3, 0, 1}};
+void setCoupling(bool ch1Dc, bool ch2Dc) {
+    GPIOD->BSRR = ch1Dc ? GPIO_PIN_13 : uint32_t(GPIO_PIN_13) << 16;
+    GPIOA->BSRR = ch2Dc ? GPIO_PIN_9 : uint32_t(GPIO_PIN_9) << 16;
+}
+void enablePath(bool) {} // PE8 is an FMC data line on this board.
+#else
+constexpr uint16_t ScopePower = 0x1600;
+constexpr uint16_t MeterControl = 0x1200;
+constexpr uint16_t ChannelEnable[2] = {1U << 14, 1U << 15};
 constexpr uint8_t codes[2][11] = {{3, 0, 6, 5, 7, 1, 3, 0, 6, 5, 7}, {1, 0, 5, 7, 6, 3, 1, 0, 5, 7, 6}};
+void setCoupling(bool ch1Dc, bool ch2Dc) {
+    GPIOC->BSRR = ch1Dc ? GPIO_PIN_12 : uint32_t(GPIO_PIN_12) << 16;
+    GPIOB->BSRR = ch2Dc ? GPIO_PIN_5 : uint32_t(GPIO_PIN_5) << 16;
+}
+void enablePath(bool enabled) {
+    GPIOE->BSRR = enabled ? GPIO_PIN_8 : uint32_t(GPIO_PIN_8) << 16;
+}
+#endif
 void output(GPIO_TypeDef *port, uint32_t pins) {
     GPIO_InitTypeDef gpio{};
     gpio.Pin = pins;
@@ -32,10 +55,18 @@ void AnalogFrontend::initialize() {
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOE_CLK_ENABLE();
+#if OPENOSC_BOARD == 152
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+    GPIOD->BSRR = GPIO_PIN_12 | GPIO_PIN_13 | (uint32_t(GPIO_PIN_3) << 16);
+    GPIOA->BSRR = GPIO_PIN_9;
+    output(GPIOD, GPIO_PIN_3 | GPIO_PIN_12 | GPIO_PIN_13);
+    output(GPIOA, GPIO_PIN_9);
+#else
     GPIOE->BSRR = uint32_t(GPIO_PIN_1 | GPIO_PIN_3 | GPIO_PIN_7) << 16;
     output(GPIOE, GPIO_PIN_1 | GPIO_PIN_3 | GPIO_PIN_7 | GPIO_PIN_8);
     output(GPIOC, GPIO_PIN_12);
     output(GPIOB, GPIO_PIN_5);
+#endif
     __HAL_RCC_TIM8_CLK_ENABLE();
     TIM8->CR1 = 0;
     TIM8->DIER = 0; // PWM only; TIM14 owns the shared trigger/commutation IRQ.
@@ -53,7 +84,7 @@ void AnalogFrontend::initialize() {
     alternate(GPIOC, GPIO_PIN_8, GPIO_AF3_TIM8);
     initialized_ = true;
 }
-bool AnalogFrontend::scope(const FrontendSettings &settings,int16_t triggerLevel) {
+bool AnalogFrontend::scope(const FrontendSettings &settings, int16_t triggerLevel, Channel source) {
     // From the multimeter or power-up the whole path changes; so does a new offset compare
     // (a hardware-zero profile, a calibration trial) under the same settings.
     bool analog = forced_ || !scopeActive_ || calibration_.generation() != generation_ ||
@@ -62,6 +93,9 @@ bool AnalogFrontend::scope(const FrontendSettings &settings,int16_t triggerLevel
     for (unsigned c = 0; c < 2; ++c)
         analog = analog || settings.range[c] != previous_.range[c] || settings.position[c] != previous_.position[c] ||
                  settings.coupling[c] != previous_.coupling[c] || settings.enabled[c] != previous_.enabled[c];
+#if OPENOSC_BOARD == 152
+    analog = analog || source != previousSource_;
+#endif
     if (!analog && triggerLevel == previousLevel_) {
         ++applies_;
         return true;
@@ -76,23 +110,27 @@ bool AnalogFrontend::scope(const FrontendSettings &settings,int16_t triggerLevel
     if (triggerLevel < -128 || triggerLevel > 127)
         return false;
     initialize();
-    // Common power/control bits (bit 10 also the factory selector's, 0804B878); enables, range bits
-    // and the interleave selector (bits 8 and 11 together) are committed together.
-    uint16_t word = 0x1600 | (settings.selector() ? InterleaveBits : 0);
+#if OPENOSC_BOARD == 152
+    // The shared comparator input follows the selected trigger channel.
+    uint16_t word = ScopePower | (source == Channel::Ch2 ? TriggerCh2 : 0);
+    previousSource_ = source;
+#else
+    // Keep bit 10 set with the interleave selector (factory 0804B878).
+    uint16_t word = ScopePower | (settings.selector() ? InterleaveBits : 0);
+#endif
     for (unsigned c = 0; c < 2; ++c)
         if (settings.enabled[c]) {
             const unsigned range = settings.physicalRange(c);
             word |= uint16_t(codes[c][range]) << (c * 3);
             if (range < 5)
                 word |= 1U << (6 + c);
-            word |= 1U << (14 + c);
+            word |= ChannelEnable[c];
         }
     scopeWord_ = word;
     ControlLatch::write(scopeWord_ | (scopeMeterPowered_ ? MeterPower : 0));
     usbtrace::mark(usbtrace::Tag::Latched);
-    GPIOE->BSRR = (settings.enabled[0] || settings.enabled[1]) ? GPIO_PIN_8 : uint32_t(GPIO_PIN_8) << 16;
-    GPIOC->BSRR = settings.coupling[0] == Coupling::Dc ? GPIO_PIN_12 : uint32_t(GPIO_PIN_12) << 16;
-    GPIOB->BSRR = settings.coupling[1] == Coupling::Dc ? GPIO_PIN_5 : uint32_t(GPIO_PIN_5) << 16;
+    enablePath(settings.enabled[0] || settings.enabled[1]);
+    setCoupling(settings.coupling[0] == Coupling::Dc, settings.coupling[1] == Coupling::Dc);
     TIM8->CCR1 = compare[0];
     TIM8->CCR3 = compare[1];
     usbtrace::mark(usbtrace::Tag::Offset);
@@ -129,15 +167,15 @@ void AnalogFrontend::scopeMeterPower(bool enabled) {
 }
 void AnalogFrontend::multimeterOff() {
     initialize();
-    ControlLatch::write(0x1600); // The scope word with both channels off.
-    GPIOE->BSRR = uint32_t(GPIO_PIN_8) << 16;
+    ControlLatch::write(ScopePower);
+    enablePath(false);
     scopeActive_ = false;
     scopeMeterPowered_ = false;
 }
 void AnalogFrontend::multimeter(uint16_t generatorBits) {
     initialize();
-    ControlLatch::write(0x1200 | MeterPower | generatorBits);
-    GPIOE->BSRR = uint32_t(GPIO_PIN_8) << 16;
+    ControlLatch::write(MeterControl | MeterPower | generatorBits);
+    enablePath(false);
     scopeActive_ = false;
     scopeMeterPowered_ = false;
 }

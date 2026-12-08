@@ -28,23 +28,31 @@ void ControlLatch::write(uint16_t value) {
     appliedValid = true;
     usbtrace::mark(usbtrace::Tag::LatchBegin, value);
     __HAL_RCC_GPIOE_CLK_ENABLE();
-    constexpr uint32_t pins = GPIO_PIN_1 | GPIO_PIN_3 | GPIO_PIN_7;
+#if OPENOSC_BOARD == 152
+    constexpr uint32_t clock = GPIO_PIN_0;
+    constexpr uint32_t pull = GPIO_PULLDOWN;
+#else
+    constexpr uint32_t clock = GPIO_PIN_7;
+    constexpr uint32_t pull = GPIO_NOPULL;
+#endif
+    constexpr uint32_t pins = GPIO_PIN_1 | GPIO_PIN_3 | clock;
     GPIOE->BSRR = pins << 16;
     GPIO_InitTypeDef gpio{};
     gpio.Pin = pins;
     gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    gpio.Pull = pull;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOE, &gpio);
     // An interrupt inside the shift stretches the time the register's outputs ripple.
     CriticalSection shifting;
     for (int bit = 15; bit >= 0; --bit) {
-        GPIOE->BSRR = uint32_t(GPIO_PIN_7) << 16;
+        GPIOE->BSRR = clock << 16;
         GPIOE->BSRR = value & (1U << bit) ? GPIO_PIN_1 : uint32_t(GPIO_PIN_1) << 16;
         settle();
-        GPIOE->BSRR = GPIO_PIN_7;
+        GPIOE->BSRR = clock;
         settle();
     }
-    GPIOE->BSRR = uint32_t(GPIO_PIN_7) << 16;
+    GPIOE->BSRR = clock << 16;
     GPIOE->BSRR = GPIO_PIN_3;
     settle();
     GPIOE->BSRR = uint32_t(GPIO_PIN_3) << 16;

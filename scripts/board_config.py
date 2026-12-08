@@ -17,6 +17,7 @@ class Board:
     model: int
     image_board_id: int
     flash_end: int
+    default_language: str = "en"
 
     @property
     def max_payload(self):
@@ -32,7 +33,7 @@ def load(board_id):
         raise ValueError(f"unknown board {board_id!r}; expected one of {', '.join(available())}")
     data = json.loads((MANIFESTS / f"{board_id}.json").read_text())
     board = Board(data["id"], data["name"], int(data["model"]), int(data["image_board_id"], 16),
-                  int(data["flash_end"], 16))
+                  int(data["flash_end"], 16), data.get("default_language", "en"))
     if board.id != board_id:
         raise ValueError(f"inconsistent manifest for {board_id}")
     if board.flash_end % SECTOR_BYTES or board.flash_end <= VECTOR_BASE:

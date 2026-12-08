@@ -9,7 +9,7 @@ constexpr SettingsEntry root[] = {
     {TextId::SettingsDisplay, Action::None, Page::Display},
     {TextId::SettingsFilesAndUsb, Action::None, Page::Files},
     {TextId::SettingsDevice, Action::None, Page::Device},
-#if defined(__arm__)
+#if defined(__arm__) && OPENOSC_BOARD != 152
     {TextId::SettingsWirelessModule, Action::Companion},
 #endif
     // Each language names this row in itself and in English ("Язык / Language"): found whatever is in force.

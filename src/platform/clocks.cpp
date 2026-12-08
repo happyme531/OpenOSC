@@ -38,9 +38,13 @@ bool ClockControl::configure(bool keepBootDisplay) {
 }
 bool ClockControl::configureDisplayClock() {
     RCC_PeriphCLKInitTypeDef peripheral{};
+#if OPENOSC_BOARD == 152
+    peripheral.PeriphClockSelection = RCC_PERIPHCLK_USB | RCC_PERIPHCLK_FMC;
+    peripheral.FmcClockSelection = RCC_FMCCLKSOURCE_D1HCLK;
+#else
     peripheral.PeriphClockSelection = RCC_PERIPHCLK_LTDC | RCC_PERIPHCLK_USB;
-    // Independent PLL3 outputs keep USB at48 MHz and LCD at20 MHz in both
-    // acquisition profiles; neither is derived from the retimed PLL1.
+#endif
+    // PLL3 keeps USB at 48 MHz and supplies the 20 MHz pixel clock on LTDC boards.
     peripheral.PLL3.PLL3M = Pll3.m; peripheral.PLL3.PLL3N = Pll3.n;
     peripheral.PLL3.PLL3P = 2; peripheral.PLL3.PLL3Q = Pll3.q; peripheral.PLL3.PLL3R = Pll3.r;
     peripheral.PLL3.PLL3RGE = RCC_PLL3VCIRANGE_2;

@@ -51,16 +51,17 @@ env.BuildSources(env.subst("$BUILD_DIR/vendor/fatfs"), str(root / "vendor/fatfs"
 if image_kind == "application":
     import cmsis_dsp  # noqa: E402
     import font_pack  # noqa: E402
-    # The localized faces: their metrics and English's bitmaps into this build, the others into the
-    # package's font pack.
     fonts = generated / "fonts"
     catalog = root / "src/i18n"
     try:
         language = os.environ.get("OPENOSC_RELEASE_LANGUAGE")
+        if not language and board.default_language != "en":
+            language = board.default_language
         locales = i18n.release_locales(language) if language else None
         if locales is not None:
             catalog = generated / "i18n"
-            header, source, _ = i18n.render(locales)
+            default = board.default_language if any(loc.code == board.default_language for loc in locales) else "en"
+            header, source, _ = i18n.render(locales, default_language=default)
             header_path = catalog / "openosc/i18n/text_id.hpp"
             header_path.parent.mkdir(parents=True, exist_ok=True)
             for path, content in ((header_path, header), (catalog / "catalog.cpp", source)):
@@ -87,12 +88,12 @@ if image_kind == "application":
     env.Append(CPPDEFINES=[("OPENOSC_VERSION", '\\"' + version + '\\"')])
 
     def package_application(source, target, env):
+        image = Path(str(target[0]))
+        vector_table.check(image.with_suffix(".elf"), image)
         import importlib.util
         spec = importlib.util.spec_from_file_location("openosc_package", root / "scripts/package_image.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        image = Path(str(target[0]))
-        vector_table.check(image.with_suffix(".elf"), image)
         output = image.with_name(module.image_name(board))
         marked = module.add_trailer(image.read_bytes(), board)
         image.write_bytes(marked)

@@ -16,12 +16,17 @@ const ModuleWave::Frame &ModuleLink::begin(uint32_t now) {
     state_ = State::Sending; deadline_ = now + TransmitMs;
     return current_;
 }
-void ModuleLink::sent(uint32_t now) {
-    if (state_ != State::Sending) return;
+bool ModuleLink::sent(uint32_t now) {
+    if (state_ != State::Sending) return false;
+    if (completion_ == Completion::Transmitted) return completed();
     state_ = State::Acknowledging; deadline_ = now + AcknowledgeMs;
+    return false;
 }
 bool ModuleLink::received(uint8_t byte) {
     if (state_ != State::Acknowledging || byte != current_.acknowledge) return false;
+    return completed();
+}
+bool ModuleLink::completed() {
     status_ = DataStatus::Ok;
     state_ = pending() ? State::Waiting : State::Idle;
     return true;

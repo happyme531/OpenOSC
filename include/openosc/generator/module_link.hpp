@@ -3,17 +3,19 @@
 #include "openosc/data/status.hpp"
 
 namespace openosc::generator {
-// The frame exchange with the ZT706S module, without the UART (ModuleOutput drives the bytes): one
+// The frame exchange with the generator module, without the UART (ModuleOutput drives the bytes): one
 // 512-byte frame on the wire at a time (~0.53 s at 9600 8N1), never cut short (whether the module
 // resynchronises on a partial frame is unknown). Waiting behind it: an OFF frame, then the newest ON
 // frame submitted after it; an OFF drops the ON frames submitted before it.
-// Accepted when the folded checksum byte of the frame comes back after its last stop bit, the byte
+// VC152S completes at the last stop bit. ZT706S waits for the folded checksum byte, the byte
 // the factory main waits for (706S main 08036CDC; the factory GEN takes any received byte, 24071D0C,
 // and the main retries without limit). Here: AcknowledgeMs per attempt, Attempts attempts, then
 // Timeout. The peer and its real answer are not established on hardware: an acknowledge means only
 // that the matching byte came back.
 class ModuleLink {
 public:
+    enum class Completion : uint8_t { Acknowledge, Transmitted };
+    explicit ModuleLink(Completion completion = Completion::Acknowledge) : completion_(completion) {}
     static constexpr unsigned Attempts = 3;
     static constexpr uint32_t TransmitMs = 1100;     // Twice the frame's wire time: beyond it the UART is stuck.
     static constexpr uint32_t AcknowledgeMs = 300;
@@ -25,7 +27,7 @@ public:
     void submitOff(const ModuleWave::Frame &frame);  // OFF: before every older ON, which it drops.
     bool due() const { return state_ == State::Waiting; }
     const ModuleWave::Frame &begin(uint32_t now);    // The frame to put on the wire now (due() first).
-    void sent(uint32_t now);                         // Its last stop bit is out.
+    bool sent(uint32_t now);                        // Its last stop bit is out. True for transmit-only completion.
     // A byte received after the last stop bit of the frame now waiting for its acknowledge (the
     // caller drops older bytes and bytes with UART errors). True when it acknowledges it.
     bool received(uint8_t byte);
@@ -45,6 +47,8 @@ public:
 private:
     bool pending() const { return offPending_ || wavePending_; }
     void queued();
+    bool completed();
+    Completion completion_;
     ModuleWave::Frame current_, off_, wave_;
     State state_ = State::Idle;
     DataStatus status_ = DataStatus::NoData;

@@ -5,6 +5,7 @@
 #include "openosc/settings/instrument_json.hpp"
 #include "openosc/acquisition/timebases.hpp"
 #include <ArduinoJson.h>
+#include <algorithm>
 #include <cstring>
 
 namespace openosc {
@@ -101,8 +102,8 @@ bool PreferencesJson::parse(const char *input, size_t bytes, Preferences &output
         if (index == MenuContrastCount) return false;
         candidate.menuContrast = MenuContrast(index);
     }
-    // display.language: absent in older files, not a text, or a language this firmware does not have:
-    // English. Never a reason to refuse the file (the other settings stay). The whole JSON string is the
+    // display.language: use the board default when absent, English for an unknown code.
+    // Never a reason to refuse the file (the other settings stay). The whole JSON string is the
     // code: one with an embedded NUL ("es\u0000x") is not "es".
     if (indicators.containsKey("language")) {
         const JsonString code = indicators["language"].as<JsonString>();
@@ -268,8 +269,18 @@ bool PreferencesJson::parse(const char *input, size_t bytes, Preferences &output
     }
     constexpr unsigned shapes = sizeof generator::ShapeNames / sizeof *generator::ShapeNames, levels = unsigned(generator::Level::Custom) + 1;
     if (candidate.generatorShape < shapes && candidate.generatorLevel < levels) { // A limit lowered since the save: clamped, the rest kept.
-        const uint64_t limit = generator::Capabilities::maximumMillihertz(generator::Shape(candidate.generatorShape), generator::Level(candidate.generatorLevel));
+        using Caps = generator::Capabilities;
+        const auto shape = generator::Shape(candidate.generatorShape);
+        const uint64_t limit = Caps::maximumMillihertz(shape, generator::Level(candidate.generatorLevel));
         if (limit && candidate.generatorMillihertz > limit) candidate.generatorMillihertz = limit;
+#if OPENOSC_BOARD == 152
+        // Keep settings written by the older PA6 DAC driver and by the first GEN OUT build.
+        candidate.generatorMillihertz = std::max(candidate.generatorMillihertz, Caps::MinimumMillihertz);
+        candidate.generatorDutyPermille = std::clamp(candidate.generatorDutyPermille, Caps::MinimumDutyPermille, Caps::MaximumDutyPermille);
+        const uint32_t amplitudeLimit = Caps::amplitudeLimitMillivolts(shape, candidate.generatorMillihertz);
+        candidate.generatorAmplitudeMillivolts = std::min(candidate.generatorAmplitudeMillivolts, amplitudeLimit);
+        candidate.generatorAmplitudeMillivolts -= candidate.generatorAmplitudeMillivolts % Caps::AmplitudeStepMillivolts;
+#endif
     }
     if (!InstrumentJson::parse(scope, meter, candidate) || !candidate.valid())
         return false;
@@ -295,7 +306,8 @@ size_t PreferencesJson::encode(const Preferences &values, char *output, size_t c
     document["display"]["pan_moves_waveform"] = values.panReverse == 1;
     if (values.menuLeftStep) document["display"]["menu_left_step"] = true;
     if (values.menuContrast != MenuContrast::Theme) document["display"]["menu_contrast"] = MenuContrastKeys[unsigned(values.menuContrast)];
-    if (values.language != i18n::English) document["display"]["language"] = i18n::code(values.language); // English: as older files.
+    if (i18n::DefaultLanguage != i18n::English || values.language != i18n::English)
+        document["display"]["language"] = i18n::code(values.language);
     document["display"]["tooltips_off"] = unsigned(values.tooltipsHidden); // A bit per kind hidden (Tooltips).
     document["display"]["clock_indicator"] = values.clockIndicator == 1;
     document["display"]["swap_channels"] = values.swapChannels == 1;

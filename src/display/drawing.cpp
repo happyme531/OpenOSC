@@ -42,7 +42,9 @@ void Display::number(unsigned x, unsigned y, uint32_t value, unsigned digits, un
     for (unsigned i = 0; i < count / 2; ++i) { char tmp = buffer[i]; buffer[i] = buffer[count-i-1]; buffer[count-i-1] = tmp; }
     buffer[count] = 0; text(x, y, buffer, color);
 }
+#if OPENOSC_BOARD != 152
 void Display::present() { __DSB(); LTDC->SRCR = LTDC_SRCR_IMR; }
+#endif
 void Display::progress(const char* stage, uint32_t done, uint32_t total) {
     rectangle(8, 166, 304, 48, Background);
     text(8, 168, stage, Cyan);
