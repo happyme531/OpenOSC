@@ -132,6 +132,9 @@ void RecoveryController::begin(Action action) {
     }
 }
 void RecoveryController::onKey(uint32_t key) {
+#if OPENOSC_BOARD == 152
+    if (key & Keypad::Back) key |= Keypad::F4;
+#endif
     switch (state_) {
     case State::Main:
         if (key & Keypad::Up) selected_ = (selected_ + RecoveryItemCount - 1) % RecoveryItemCount;
