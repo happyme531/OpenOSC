@@ -10,9 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
-from serial import Serial
-from serial.tools.list_ports import comports
-
 
 @dataclass
 class Channel:
@@ -38,10 +35,12 @@ class Channel:
 
 
 class Console:
-    # Engine::waitFrame can wait 201 s in RUN, before sending the block header.
-    FRAME_TIMEOUT = 205
+    # The slowest fresh record permits 200 s acquisition + 50 s re-arm margin + 1 s.
+    FRAME_TIMEOUT = 260
 
     def __init__(self, port):
+        from serial import Serial
+
         self.serial = Serial(port, 115200, timeout=0.4, write_timeout=2)
         self.serial.reset_input_buffer()
 
@@ -95,6 +94,8 @@ class Console:
 
 
 def find_port():
+    from serial.tools.list_ports import comports
+
     ports = [p.device for p in comports() if (p.vid, p.pid) == (0x0483, 0x572A)]
     if len(ports) != 1:
         raise ValueError(f"Expected one OpenOSC CDC port, found {ports}; use --port")
