@@ -1,6 +1,7 @@
 #if OPENOSC_BOARD == 152
 #include "openosc/display/display.hpp"
 #include "openosc/platform/board.hpp"
+#include "openosc/platform/clocks.hpp"
 #include "openosc/platform/power.hpp"
 #include <initializer_list>
 
@@ -69,6 +70,9 @@ void initPanel() {
 
 bool Display::initialize(bool bootLogo) {
     PowerControl::backlight(false);
+#ifndef OPENOSC_APPLICATION
+    if (!ClockControl::configureDisplayClock()) return false;
+#endif
     initPanel();
     scanning = true;
     if (bootLogo) {

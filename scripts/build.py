@@ -25,8 +25,6 @@ if stale:
              + ", ".join(path.name for path in stale))
 board = board_config.load(env.subst("$BOARD"))
 image_kind = env.GetProjectOption("custom_openosc_image")
-if board.factory_application and image_kind != "application":
-    sys.exit(f"{board.name} uses the factory bootloader and builds only the application")
 generated = Path(env.subst("$BUILD_DIR")) / "generated"
 try:
     boot_splash.generate(root, generated / "boot_splash_images.hpp", image_kind == "application")
@@ -53,23 +51,24 @@ env.BuildSources(env.subst("$BUILD_DIR/vendor/fatfs"), str(root / "vendor/fatfs"
 if image_kind == "application":
     import cmsis_dsp  # noqa: E402
     import font_pack  # noqa: E402
-    # Factory-slot VC152S builds store selected glyphs in the application itself.
-    # Recovery builds can install the nonresident glyphs from their font pack.
     fonts = generated / "fonts"
     catalog = root / "src/i18n"
     try:
-        language = board.default_language if board.factory_application else os.environ.get("OPENOSC_RELEASE_LANGUAGE")
+        language = os.environ.get("OPENOSC_RELEASE_LANGUAGE")
+        if not language and board.default_language != "en":
+            language = board.default_language
         locales = i18n.release_locales(language) if language else None
         if locales is not None:
             catalog = generated / "i18n"
-            header, source, _ = i18n.render(locales, default_language=board.default_language)
+            default = board.default_language if any(loc.code == board.default_language for loc in locales) else "en"
+            header, source, _ = i18n.render(locales, default_language=default)
             header_path = catalog / "openosc/i18n/text_id.hpp"
             header_path.parent.mkdir(parents=True, exist_ok=True)
             for path, content in ((header_path, header), (catalog / "catalog.cpp", source)):
                 if not path.exists() or path.read_text(encoding="utf-8") != content:
                     path.write_text(content, encoding="utf-8")
             env.Prepend(CPPPATH=[str(catalog)])
-        font_pack.generate(fonts, locales=locales, embed_locales=board.factory_application)
+        font_pack.generate(fonts, locales=locales)
     except (OSError, i18n.LocaleError, font_pack.PackError) as error:
         sys.exit(f"Localized firmware: {error}")
     env.BuildSources(env.subst("$BUILD_DIR/i18n"), str(catalog), src_filter=["-<*>", "+<catalog.cpp>"])
@@ -83,8 +82,7 @@ if image_kind == "application":
     env.Append(CPPPATH=[str(zlib_root)], CPPDEFINES=["Z_SOLO", "NO_GZIP"])
     env.BuildSources(env.subst("$BUILD_DIR/vendor/zlib"), str(zlib_root))
     env.BoardConfig().update("upload.maximum_size", board.max_payload)
-    env.Append(LINKFLAGS=[f"-Wl,--defsym=__openosc_flash_end=0x{board.flash_end:08X}",
-                          f"-Wl,--defsym=__openosc_vector_base=0x{board.vector_base:08X}"])
+    env.Append(LINKFLAGS=[f"-Wl,--defsym=__openosc_flash_end=0x{board.flash_end:08X}"])
     env.Append(LIBS=["m"])
     version = (root / "VERSION").read_text().strip()
     env.Append(CPPDEFINES=[("OPENOSC_VERSION", '\\"' + version + '\\"')])
@@ -92,8 +90,6 @@ if image_kind == "application":
     def package_application(source, target, env):
         image = Path(str(target[0]))
         vector_table.check(image.with_suffix(".elf"), image)
-        if board.factory_application:
-            return
         import importlib.util
         spec = importlib.util.spec_from_file_location("openosc_package", root / "scripts/package_image.py")
         module = importlib.util.module_from_spec(spec)

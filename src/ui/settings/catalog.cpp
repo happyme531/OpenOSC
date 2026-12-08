@@ -59,9 +59,7 @@ constexpr SettingsEntry appearance[] = {
 };
 constexpr SettingsEntry files[] = {
     {TextId::SettingsReloadSettingsJson, Action::ReloadPreferences},
-#if OPENOSC_BOARD != 152
     {TextId::SettingsRecoveryUsbFiles, Action::Recovery},
-#endif
     {TextId::SettingsUsbController, Action::UsbController},
     {TextId::SettingsUsbRemote, Action::UsbRemote},
     {TextId::SettingsScreenshots, Action::Images},

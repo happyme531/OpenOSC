@@ -19,7 +19,7 @@ instrument, the SCPI reference, troubleshooting and pages for contributors.
 
 > **Status:** work in progress. ZT703S is the main development and test device.
 > **ZT706S:** I don't have one. Users run it, but many features are untested on that model.
-> **VC152S** has an experimental application port. USB installation and updates are under investigation. See the [VC152S development notes](docs/VC152S.md).
+> **VC152S** has an experimental port. Its factory USB updater installs Recovery from a `.PTS` file. Recovery installs the VC152S `.OSC` application over USB. See the [VC152S installation notes](docs/VC152S.md#installation-over-usb).
 > **Clones of the ZT703S and ZT706S** should work too: install the files for the model they are based on.
 > If something does not work on a clone, please [open an issue](https://github.com/bve/OpenOSC/issues/new/choose).
 
@@ -30,7 +30,7 @@ instrument, the SCPI reference, troubleshooting and pages for contributors.
 > at your own risk.
 
 > [!NOTE]
-> **You can always go back to the stock firmware.** OpenOSC never modifies the factory bootloader,
+> **Restoring stock firmware on the ZT703S and ZT706S.** OpenOSC never modifies the factory bootloader,
 > your calibration or the factory settings. The factory bootloader still accepts official updates,
 > so installing the official firmware replaces OpenOSC completely.
 > See [Going back to the stock firmware](#going-back-to-the-stock-firmware).
@@ -211,7 +211,7 @@ modifies it. OpenOSC is installed on top of it in two parts:
 
 | Part | Address | Purpose |
 | --- | --- | --- |
-| Factory bootloader | `0x08000000` | Untouched, together with the calibration and factory settings stored in the same block. Accepts the stock `.ZTK` update containers. |
+| Factory bootloader | `0x08000000` | Holds the factory boot code, calibration and settings. Loads a board-specific update container (`.ZTK` for the ZT models, `.PTS` for VC152S). |
 | OpenOSC Recovery | `0x08020000` | Second-stage bootloader (128 KiB). Exposes a USB drive and installs the main firmware. |
 | OpenOSC firmware | `0x08040400` | The main application. |
 
@@ -373,9 +373,10 @@ This builds both STM32 instruments with all languages. Use `python3 scripts/buil
 stage the release or pre-release assets in `build/releases/vX.Y.Z/assets/` with a `SHA256SUMS` manifest
 next to that directory. The script stages these files.
 
-- One `.ZTK` Recovery and one English `.OSC` for each model.
-- `OpenOSC-Localized-Firmware-vX.Y.Z.zip` with both models' English + Chinese, English + Russian,
-  English + Spanish and English + Ukrainian `.OSC` files.
+- A board-specific Recovery package (`.ZTK` for the ZT models, `.PTS` for VC152S) and an
+  application `.OSC`. The default application language is English on the ZT models and
+  Simplified Chinese on VC152S.
+- `OpenOSC-Localized-Firmware-vX.Y.Z.zip` with localized application packages.
 - `OpenOSC-ESP32-C3-vX.Y.Z.zip` with the USB installer, the module app update and the module Recovery
   update. [Wireless Module installation](src/esp32c3/README.md#build-and-install)
 
@@ -388,6 +389,7 @@ STM32 output files:
 | --- | --- | --- |
 | ZT703S | `.pio/build/recovery/OpenOSC-Recovery-ZT703S.ZTK` | `.pio/build/firmware/OpenOSC-Firmware-ZT703S.OSC` |
 | ZT706S | `.pio/build/zt706s_recovery/OpenOSC-Recovery-ZT706S.ZTK` | `.pio/build/zt706s_firmware/OpenOSC-Firmware-ZT706S.OSC` |
+| VC152S | `.pio/build/vc152s_recovery/VC152REC.PTS` | `.pio/build/vc152s_firmware/OpenOSC-Firmware-VC152S.OSC` |
 
 Each build folder also contains `firmware.bin`. For the firmware environments, this `.bin`
 has a board marker and Recovery accepts it as well. After a `.bin` install, localized text uses the

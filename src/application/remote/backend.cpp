@@ -228,7 +228,6 @@ bool InstrumentBackend::remote(bool value) { return application_.setRemote(value
 // SYST:REC and SYST:REC:INST: the controller leaves for Recovery in 250 ms (serviceRecovery), with the
 // name of the image Recovery installs ("": its menu).
 bool InstrumentBackend::leaveForRecovery(const char *install) {
-    if (!RecoveryRequest::available()) return false;
     auto &a=application_;
     if (a.recoveryPending_ || a.shutdown_!=ShutdownAction::None || a.shots_.busy() || a.data_.zeroBusy()) return false;
     std::snprintf(a.recoveryInstall_, sizeof a.recoveryInstall_, "%s", install ? install : "");

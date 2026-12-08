@@ -312,14 +312,12 @@ def header_source(faces, splits, data, resident, locales=None):
     return "\n".join(lines)
 
 
-def generate(output, names=None, folder=FONTS, locales=None, embed_locales=False):
+def generate(output, names=None, folder=FONTS, locales=None):
     """Writes the firmware's files to `output` (only those whose content changed); returns the pack."""
     faces = load(names, folder)
     languages = locales if locales is not None else i18n.load()
     resident = resident_characters(languages)
     allowed = resident.union(*(used_characters(locale) for locale in languages)) if locales is not None else None
-    if embed_locales:
-        resident.update(*(used_characters(locale) for locale in languages))
     splits = [face.split(resident, allowed) for face in faces]
     data = b""
     if any(external for _, external, _ in splits):

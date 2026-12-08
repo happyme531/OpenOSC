@@ -24,7 +24,6 @@ public:
     // menu), the magic words last. restart() posts it and jumps to Recovery.
     static void post(const char *install);
     [[noreturn]] static void restart(const char *install = nullptr);
-    static bool available();
     // The Recovery in flash (0x08020000, its 128 KiB) carries InstallMarker: it installs on request.
     static bool installSupported();
 };

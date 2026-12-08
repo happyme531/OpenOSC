@@ -63,7 +63,7 @@ bool Board::initialize(bool keepBootDisplay) {
     HAL_Init();
     __enable_irq();
     if (!ClockControl::configure(keepBootDisplay)) { boot_diagnostics.error = 1; return false; }
-#ifdef OPENOSC_APPLICATION
+#if defined(OPENOSC_APPLICATION) || OPENOSC_BOARD == 152
     DmaMemory::initialize();
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
     *reinterpret_cast<volatile uint32_t*>(0xe0001fb0) = 0xc5acce55; // Cortex-M7 DWT lock access.

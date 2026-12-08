@@ -1,7 +1,6 @@
 #include "openosc/platform/recovery_request.hpp"
 #include "openosc/platform/board.hpp"
 #include "openosc/platform/handoff.hpp"
-#include "openosc/platform/system_reset.hpp"
 #include "openosc/update/crc32.hpp"
 #include "openosc/update/layout.hpp"
 #include <cstring>
@@ -48,19 +47,12 @@ void RecoveryRequest::post(const char *install) {
     __DSB();
 }
 [[noreturn]] void RecoveryRequest::restart(const char *install) {
-#if OPENOSC_BOARD == 152
-    (void)install;
-    SystemReset::now();
-#else
     post(install);
     // Return to our loader directly: the factory's reset startup may clear
     // the retained request before our loader gets to inspect it.
     Handoff::jump(layout::LoaderBase);
-#endif
 }
-bool RecoveryRequest::available() { return layout::LoaderBytes != 0; }
 bool RecoveryRequest::installSupported() {
-    if (!available()) return false;
     const auto *words = reinterpret_cast<const volatile uint32_t*>(layout::LoaderBase);
     constexpr uint32_t Count = layout::LoaderBytes / sizeof(uint32_t), Marker = sizeof InstallMarker / sizeof *InstallMarker;
     for (uint32_t i = 0; i + Marker <= Count; ++i) {

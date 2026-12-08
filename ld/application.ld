@@ -1,7 +1,6 @@
 ENTRY(Reset_Handler)
-PROVIDE(__openosc_vector_base = 0x08040400);
 MEMORY {
-    FLASH (rx) : ORIGIN = __openosc_vector_base, LENGTH = __openosc_flash_end - __openosc_vector_base
+    FLASH (rx) : ORIGIN = 0x08040400, LENGTH = __openosc_flash_end - 0x08040400
     RAM (rw) : ORIGIN = 0x20000000, LENGTH = 0x1FF00
     AXI (rw) : ORIGIN = 0x24000000, LENGTH = 1M
     AHB (rw) : ORIGIN = 0x30000000, LENGTH = 128K

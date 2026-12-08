@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack and unpack ZT703S/ZT706S factory ZTK updates using only Python's standard library."""
+"""Pack and unpack ZT703S/ZT706S ZTK and VC152S PTS factory updates."""
 from __future__ import annotations
 
 import argparse
@@ -180,15 +180,16 @@ class ZtkChecksum:
 class ModelProfile:
     name: str
     key: bytes
-
-    @property
-    def filename(self) -> str:
-        return f"OpenOSC-Recovery-ZT{self.name}.ZTK"
+    filename: str
+    alignment: int = 8
 
 
 MODELS = {
-    "703": ModelProfile("703S", b"OSC7EF91"),
-    "706": ModelProfile("706S", b"O706EF91"),
+    "703": ModelProfile("703S", b"OSC7EF91", "OpenOSC-Recovery-ZT703S.ZTK"),
+    "706": ModelProfile("706S", b"O706EF91", "OpenOSC-Recovery-ZT706S.ZTK"),
+    # VC152S reads the cipher parameter from the header. PTL1 identifies the
+    # family; OSC1 identifies this development package. Flash writes are 16 bytes.
+    "152": ModelProfile("VC152S", b"PTL1OSC1", "VC152REC.PTS", 16),
 }
 
 
@@ -230,7 +231,7 @@ class ZtkContainer:
     @classmethod
     def pack(cls, plaintext: bytes, model: ModelProfile) -> bytes:
         cls._check_size(len(plaintext))
-        plaintext += b"\xff" * (-len(plaintext) % cls.BLOCK_SIZE)
+        plaintext += b"\xff" * (-len(plaintext) % model.alignment)
         checksum = ZtkChecksum.compute(plaintext)
         cipher = ZtkCipher(model.key)
         encrypted = cipher.encrypt_ecb(plaintext)
@@ -253,7 +254,7 @@ def main() -> None:
         description=__doc__,
         epilog="Default: BIN to ZTK (--model required). Use --unpack for ZTK to BIN; model is detected from the header.")
     parser.add_argument("source", type=Path, help="Application BIN to pack, or ZTK to unpack")
-    parser.add_argument("--model", type=str.upper, choices=("703", "703S", "706", "706S"),
+    parser.add_argument("--model", type=str.upper, choices=("703", "703S", "706", "706S", "152", "152S"),
                         help="Target model for packing; optional expected model for unpacking")
     parser.add_argument("--unpack", action="store_true", help="Decrypt ZTK into BIN and verify its native checksum")
     parser.add_argument("-o", "--output", type=Path, help="Output path (default: beside the source file)")

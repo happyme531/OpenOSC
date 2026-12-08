@@ -16,9 +16,6 @@ import board_config  # noqa: E402
 import font_pack  # noqa: E402
 import package_image as pi  # noqa: E402
 
-BOARDS = board_config.recovery_boards()
-
-
 def program(size=4096):
     body = struct.pack("<II", 0x2001FF00, pi.LOAD_ADDRESS + 0x101) + bytes((i * 7 + 3) & 255 for i in range(size - 8))
     return body
@@ -38,7 +35,8 @@ def recrc(data):
 
 class Bundle(unittest.TestCase):
     def setUp(self):
-        self.board, self.other = BOARDS[0], BOARDS[1]
+        self.board = board_config.load("zt703s")
+        self.other = board_config.load("zt706s")
         self.image = pi.package(pi.add_trailer(program(), self.board), "1.2.3", self.board)
         self.pack = fonts()
         self.data = pi.bundle(self.image, [(pi.RESOURCE_FONTS, self.pack)], self.board)
@@ -88,10 +86,21 @@ class Bundle(unittest.TestCase):
         with self.assertRaises(ValueError): # Data Recovery's font header check refuses.
             pi.bundle(self.image, [(pi.RESOURCE_FONTS, b"OSCFONT1" + bytes(100))], self.board)
 
-    def test_factory_application_has_no_recovery_package(self):
+    def test_vc152s_rejects_old_factory_slot(self):
+        old = bytearray(program())
+        struct.pack_into("<I", old, 4, 0x08020381)
+        with self.assertRaisesRegex(ValueError, "reset vector"):
+            pi.package(old, "1.2.3", board_config.load("vc152s"))
+
+    def test_vc152s_package_with_font_resource(self):
         board = board_config.load("vc152s")
-        with self.assertRaisesRegex(ValueError, "raw application image"):
-            pi.package(program(), "1.2.3", board)
+        image = pi.package(pi.add_trailer(program(), board), "1.2.3", board)
+        resources = [(pi.RESOURCE_FONTS, self.pack)]
+        data = pi.bundle(image, resources, board)
+        self.assertEqual(pi.unbundle(data, board), (image, resources))
+        for other in (self.board, self.other):
+            with self.subTest(board=other.id), self.assertRaises(ValueError):
+                pi.unbundle(data, other)
 
     def test_image_checked_as_recovery_checks_it(self):
         def sealed(edit):

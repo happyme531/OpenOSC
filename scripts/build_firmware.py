@@ -30,6 +30,7 @@ PANEL_APP = "esp32c3-supermini-panel"
 STM32_BUILDS = (
     ("zt703s", "recovery", "firmware"),
     ("zt706s", "zt706s_recovery", "zt706s_firmware"),
+    ("vc152s", "vc152s_recovery", "vc152s_firmware"),
 )
 
 
@@ -119,10 +120,15 @@ def build_stm32(version, staged):
                     raise ValueError(f"Unexpected font resources for {board.name}/{locale.code}")
                 if english_only:
                     recovery = build / recovery_env / bin_to_ztk.MODELS[str(board.model)].filename
-                    copyfile(recovery, staged / f"{recovery.stem}-v{version}.ZTK")
+                    # The VC152S factory loader has been verified with this 8.3 filename.
+                    name = recovery.name if recovery.suffix == ".PTS" else f"{recovery.stem}-v{version}{recovery.suffix}"
+                    copyfile(recovery, staged / name)
+                if locale.code == board.default_language:
                     (staged / f"{firmware.stem}-v{version}.OSC").write_bytes(data)
-                else:
+                if not english_only:
                     zip_file(translations, f"{firmware.stem}-v{version}-en-{locale.code}.OSC", data)
+                elif board.default_language != "en":
+                    zip_file(translations, f"{firmware.stem}-v{version}-en.OSC", data)
 
 
 def esp_members(version, esp_images):
