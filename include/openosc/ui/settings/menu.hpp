@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace openosc::ui {
-enum class SettingsPage : uint8_t { Root, Display, Appearance, Files, Device, About, Storage, Performance, Power, Calibration, Gain, Interleave, ScopeKeys, Tooltips, Count };
+enum class SettingsPage : uint8_t { Root, Display, Appearance, Files, Device, About, Storage, Memory, Performance, Power, Calibration, Gain, Interleave, ScopeKeys, Tooltips, Count };
 enum class SettingsAction : uint8_t {
     None, Close, Back, Brightness, ReloadPreferences, ReloadTheme, BuiltinTheme, About, Storage, Recovery, UsbRemote,
     RunProfile, Restart, BacklightTimeout, BacklightIdleLevel, PowerOffTimeout, RestoreSettings, Images, ClearImages,
@@ -22,7 +22,11 @@ enum class SettingsAction : uint8_t {
     Companion,
     MeterReadingSize,
     MeterRememberFunction, KeepScopeZoom, InvertScaleKeys,
-    Language // Settings > Language: the user interface's language (i18n), in each language's own name.
+    AutoOffset, // Settings > Display > Scope shortcuts > AUTO vertical offset (GitHub #348): Auto or Keep 0 V.
+    GeneratorReference, // Settings > Device > Power > 1 kHz reference (GitHub #362): the automatic probe-compensation square.
+    Language, // Settings > Language: the user interface's language (i18n), in each language's own name.
+    AdjustmentPopups, // Settings > Display > Adjustment pop-ups (GitHub #395, #418): Off, DMM, Scope or Both.
+    MeasureInterleave // Scope calibration > Interleave offset > Start measurement (ZT706S, GitHub #405).
 };
 struct SettingsEntry {
     TextId name;
@@ -55,7 +59,7 @@ public:
     const SettingsEntry &current() const { return entry(selected()); }
     unsigned selected() const { return selected_[unsigned(page_)]; }
     SettingsPage page() const { return page_; }
-    bool information() const { return page_ == SettingsPage::About || page_ == SettingsPage::Storage; }
+    bool information() const { return page_ == SettingsPage::About || page_ == SettingsPage::Storage || page_ == SettingsPage::Memory; }
 
 private:
     static const SettingsPageDefinition &definition(SettingsPage page);

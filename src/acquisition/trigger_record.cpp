@@ -49,7 +49,7 @@ bool nearestIn(const FrameView &ring,const TriggerSettings &settings,uint32_t ta
 }
 } // namespace
 FrameView TriggerRecord::select(const FrameView &ring, const TriggerSettings &settings, uint32_t count, uint32_t target,
-                               bool forced, bool comparatorEvent, bool untriggered) {
+                               bool forced, bool comparatorEvent, bool untriggered, uint32_t armed) {
     if (!ring.valid() || ring.metadata().rolling || !settings.valid() || count<RecordDepth::Minimum || count>RecordDepth::Maximum || ring.metadata().samples<4) return {};
     const uint32_t samples=ring.metadata().samples;
     count=std::min(count,samples);
@@ -83,6 +83,20 @@ FrameView TriggerRecord::select(const FrameView &ring, const TriggerSettings &se
         if (!windows[1].found) return ring.slice(first, count).withTrigger(false, 0).withPretrigger(pre);
         return ring.slice(first, count).withShiftedTrigger(at - first, int32_t(int64_t(at - first) - pre), settings.tag()).withPretrigger(pre);
     }
+    constexpr uint32_t Nearby = 8;
+    const bool interleaved = ring.metadata().layout == Layout::InterleavedCh1;
+    if (!automatic && !forced && comparatorEvent && armed < samples) {
+        // EXTI latches the first edge after arming. By the time the ISR reads DMA progress,
+        // a later pulse in the burst can be closer. Allow one DMA group for the cursor lag.
+        const uint32_t first = std::max(lowest, armed);
+        const uint32_t last = std::min(highest, target + RecordDepth::Granule * pointsPerWord(ring.metadata().layout));
+        // During interleave, one ADC can reach the level before the other or cross it
+        // briefly on its own. Prefer the first crossing followed by both ADCs past the level.
+        if ((interleaved && TriggerSearch::firstEdge(ring, settings, first, last, index, true)) ||
+            TriggerSearch::firstEdge(ring, settings, first, last, index)) {
+            return ring.slice(index - pre, count).withTrigger(true, pre, settings.tag()).withPretrigger(pre);
+        }
+    }
     // With Noise Reject off, give an ambiguous recrossing one Auto wait to be replaced by
     // a clear edge. After the wait, even a one-sample crossing can trigger as usual.
     const bool confirmPhase = automatic && comparatorEvent && !untriggered && !settings.reject;
@@ -92,8 +106,7 @@ FrameView TriggerRecord::select(const FrameView &ring, const TriggerSettings &se
     // The two ADCs can resolve ringing around one event into short recrossings. Prefer a
     // crossing supported by both ADCs on each side, close to the comparator's DMA cursor.
     // The ordinary search still accepts isolated/narrow pulses when that stronger edge is absent.
-    if (ring.metadata().layout == Layout::InterleavedCh1 && comparatorEvent) {
-        constexpr uint32_t Nearby = 8;
+    if (interleaved && comparatorEvent) {
         const uint32_t first = std::max(lowest, target > Nearby ? target - Nearby : 0);
         const uint32_t last = std::min(highest, target + Nearby);
         if (TriggerSearch::nearestStablePair(ring, settings, target, first, last, index)) {

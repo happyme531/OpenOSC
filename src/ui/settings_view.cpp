@@ -41,6 +41,7 @@ void ApplicationView::uptime(uint64_t elapsedUs) {
 // `instrument` only picks the accent. Its palette (Menu contrast, ui::MenuPalette) is resolved here
 // once for everything the menu then draws; texts with no colour of their own take its text colour.
 void ApplicationView::menuFrame(ui::TextRef title, bool instrument, bool retained, bool showUptime) {
+    dismissAdjustment();
     restoreMenuOrder();
     menuUptime_ = nullptr;
     host_.overlay(true);
@@ -92,6 +93,10 @@ void ApplicationView::settings(const ui::SettingsMenu &menu, const ui::SettingsP
 void ApplicationView::information(const ui::SettingsMenu &menu, const DeviceInfo &info) {
     menuFrame(menu.titleId(), false, false, true);
     ui::SettingsView(menu_, menuPalette_).information(menu, info);
+}
+void ApplicationView::memory(const ui::SettingsMenu &menu, const MemoryReport &report) {
+    menuFrame(menu.titleId(), false, false, true);
+    ui::SettingsView(menu_, menuPalette_).memory(menu, report);
 }
 const ui::MenuPalette *ApplicationView::menuKeys() const {
     return menuContrast_ == MenuContrast::High && menu_ && !lv_obj_is_hidden(menu_) ? &menuPalette_ : nullptr;

@@ -7,6 +7,7 @@
 #include "openosc/i18n/text.hpp"
 #include "openosc/platform/watchdog.hpp"
 #include "openosc/application/controller.hpp"
+#include "openosc/application/memory_layout.hpp"
 #include "openosc/platform/stack_guard.hpp"
 #include "openosc/storage/layout.hpp"
 #include "openosc/platform/board.hpp"
@@ -21,6 +22,7 @@
 #include "openosc/application/scpi_backend.hpp"
 #include "openosc/application/power_hold.hpp"
 #include "openosc/usb/instrument_usb.hpp"
+#include "openosc/companion/link.hpp"
 #ifdef OPENOSC_DIAG_MAILBOX
 #include "openosc/application/local_control.hpp"
 #endif
@@ -78,6 +80,7 @@ void ApplicationController::serviceMcuTemperature(uint32_t now) {
     const bool backend = data_.initialize(state_.mode, FactoryRecordPolicy(prefs_.scope.factoryRecordFormat));
     const auto applied = applyDataPreferences();
     restoreStartupOutput(applied); // After the saved settings were applied; never with refused ones.
+    restoreCompanion(); // Raise the Wireless Module back to the power and Wi-Fi mode it was left in.
     BootTiming::mark(BootTiming::Data);
     InstrumentBackend tmcBackend(*this), serialBackend(*this);
     // USB sessions: they may stage and install firmware (scpi::Engine::Transport). InstrumentUsb marks the
@@ -286,6 +289,7 @@ void ApplicationController::applyPreferences() {
     state_.scope.measurements = prefs_.scope.measurements;
     for (unsigned c = 0; c < 2; ++c) state_.scope.millivoltsPerDivision[c] = prefs_.millivolts[c];
     state_.meter.function = prefs_.meterFunction;
+    data_.referenceOutput(prefs_.generatorReference);
     configureDecoder();
     applyUsbController(Board::milliseconds()); // Reload settings JSON: only a changed mode.
     // Only the hold mode and its parameters: a cycle or snapshot never comes back by itself.
@@ -294,6 +298,8 @@ void ApplicationController::applyPreferences() {
     idle_.configure(prefs_.idle,Board::milliseconds());
     battery_.trim(prefs_.batteryGainPermille, prefs_.batteryOffsetMv);
     view_.tooltips(prefs_.tooltipsHidden); // Boot and Reload settings JSON (GitHub #108).
+    companion::link().zone(prefs_.utcOffsetQuarters); // Boot and Reload settings JSON: the saved time zone.
+    dismissDisabledAdjustment();
     view_.menuContrast(prefs_.menuContrast); // GitHub #44: the menus drawn from now on.
     // Boot and Reload settings JSON: their buildView() draws in it. A language whose fonts are missing
     // gives way to English (the notice tells why); Settings > Language offers it again.
@@ -414,9 +420,16 @@ void ApplicationController::onKeys(const KeyEvents& events, uint32_t now) {
     } else if (scopeHoldKeys(events.longPress, now)) {
         // F1-F4 held on the Scope waveform screen; a hold never also gives its tap (KeyGestures).
     } else if (state_.settingsOpen) settingsKeys(keys, now);
-    else panelKeys(keys, now, !(events.repeat & (Keypad::Up|Keypad::Down|Keypad::Left|Keypad::Right)));
+    else panelKeys(keys, now, !(events.repeat & (Keypad::Up | Keypad::Down | Keypad::Left | Keypad::Right)),
+                   events.repeat & ~events.shortPress);
 }
 void ApplicationController::changed(uint32_t) { saves_.settingsChanged(); }
+
+void ApplicationController::restoreCompanion() {
+    if (!prefs_.companionPower()) return; // The user last left the Wireless Module powered off.
+    companionRestore_ = true; // serviceCompanion raises the power once the link is ready.
+    companionRestoreMode_ = prefs_.companionWifiMode(); // 0 Off, 1 Station, 2 AccessPoint.
+}
 // The guarded profile confirmed after its stable time (BootConfirmation); no NOR write while a host is
 // active (STORE-02) or a shutdown or the Recovery handoff runs.
 void ApplicationController::serviceBootGuard(uint32_t now) {
@@ -492,7 +505,14 @@ void ApplicationController::queuePlotSave(uint32_t now) {
     saves_.plotChanged();
     changed(now);
 }
+void ApplicationController::showMemory() { // Read on each draw: the GUI heap as the screen before it left it.
+    MemoryReport report;
+    MemoryLayout::read(report);
+    report.heapValid = GuiHeap::read(report.heap);
+    view_.memory(settingsMenu_, report);
+}
 void ApplicationController::showSettings() {
+    if (settingsMenu_.page() == ui::SettingsPage::Memory) return showMemory();
     if (settingsMenu_.information()) {
         view_.information(settingsMenu_, settingsInfo_);
         return;

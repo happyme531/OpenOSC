@@ -64,6 +64,26 @@ bool ProtocolMachine::configure(const Settings &s, const scope::FrameMetadata &m
         o.clockChannel = s.channel; o.dataChannel = uint8_t(s.channel ^ 1); o.windowPoints = window(m);
         return emplace<MdioDecoder>().configure(o);
     }
+    case Protocol::Mavlink: { // A TTL UART line, 8N1 LSB first; only the baud rate from UART.
+        MavlinkOptions o;
+        o.baud = s.uart.baud; o.inverted = s.uartInverted();
+        return emplace<MavlinkDecoder>().configure(o, fs);
+    }
+    case Protocol::Sbus: { // 100 kBd 8E2; standard SBUS idles low.
+        SbusOptions o;
+        o.inverted = !s.sbusNormal;
+        return emplace<SbusDecoder>().configure(o, fs);
+    }
+    case Protocol::Crsf: { // 420 kBd 8N1, not inverted; the IdleLevel row allows an inverted tap.
+        CrsfOptions o;
+        o.inverted = s.uart.inverted;
+        return emplace<CrsfDecoder>().configure(o, fs);
+    }
+    case Protocol::Dshot: { // The bit rate is auto-detected.
+        DshotOptions o;
+        o.bidirectional = s.dshotBidirectional;
+        return emplace<DshotDecoder>().configure(o, fs);
+    }
     default: decoder_ = nullptr; return false;
     }
 }
@@ -81,6 +101,10 @@ uint32_t ProtocolMachine::dropped() const {
     case Protocol::Ws2812: return as<Ws2812Decoder>().dropped();
     case Protocol::Ir: return as<IrDecoder>().dropped();
     case Protocol::Mdio: return as<MdioDecoder>().dropped();
+    case Protocol::Mavlink: return as<MavlinkDecoder>().dropped();
+    case Protocol::Sbus: return as<SbusDecoder>().dropped();
+    case Protocol::Crsf: return as<CrsfDecoder>().dropped();
+    case Protocol::Dshot: return as<DshotDecoder>().dropped();
     case Protocol::I2c: return as<I2cDecoder>().dropped();
     case Protocol::Spi: return as<SpiDecoder>().dropped();
     case Protocol::Lin: return as<LinDecoder>().dropped();

@@ -66,13 +66,15 @@ bool refine(const scope::FrameView &frame, uint32_t width, double &omega) {
     return true;
 }
 
-bool clean(const ToneFit &fit) {
-    return fit.residual <= std::max(1.5, .05 * std::abs(fit.phasor));
+double purityLimit(const ToneFit &fit) { return std::max(1.5, .05 * std::abs(fit.phasor)); }
+bool clean(const ToneFit &fit) { return fit.residual <= purityLimit(fit); }
+// Interleave image |A - B| / |A + B| of ADC A and B phasors, not below the image a fit resolves.
+double imageDb(Complex a, Complex b, double floor = 0) {
+    return 20 * std::log10(std::max({1e-9, floor, std::abs(a - b) / std::max(1e-9, std::abs(a + b))}));
 }
-double imageDb(const ToneFit (&tones)[2]) {
-    const Complex a = tones[1].phasor, b = tones[0].phasor;
-    return 20 * std::log10(std::max(1e-9, std::abs(a - b) / std::max(1e-9, std::abs(a + b))));
-}
+double imageDb(const ToneFit (&tones)[2]) { return imageDb(tones[1].phasor, tones[0].phasor); }
+// A material regression of the image at a tone.
+bool regressed(double before, double after) { return after > std::max(before + 1, -52.0); }
 } // namespace
 
 void InterleaveMatchWizard::begin(uint32_t clockHz, const scope::FrameMetadata &metadata) {
@@ -81,9 +83,9 @@ void InterleaveMatchWizard::begin(uint32_t clockHz, const scope::FrameMetadata &
     rate_ = metadata.samplesPerSecond;
     channel_ = metadata.channels[0];
 }
-bool InterleaveMatchWizard::sameSetup(uint32_t clockHz, const scope::FrameMetadata &m) const {
+bool InterleaveMatchWizard::sameSetup(const scope::FrameMetadata &m) const {
     const auto &c = m.channels[0];
-    return clockHz == clockHz_ && m.layout == scope::Layout::InterleavedCh1 && !m.rolling &&
+    return m.layout == scope::Layout::InterleavedCh1 && !m.rolling &&
            m.samples >= Points && m.samplesPerSecond.numerator == rate_.numerator &&
            m.samplesPerSecond.denominator == rate_.denominator && c.calibrated &&
            c.calibrationCrc == channel_.calibrationCrc && c.voltsPerCode == channel_.voltsPerCode &&
@@ -93,7 +95,7 @@ bool InterleaveMatchWizard::sameSetup(uint32_t clockHz, const scope::FrameMetada
 }
 unsigned InterleaveMatchWizard::frequencyMHz() const {
     // The same references at 180/200/280 MS/s, away from Fs/4 and Fs/2 on each clock.
-    constexpr unsigned Frequencies[] = {2, 12, 24, 39, 54, 66, 6, 17, 31, 42, 60};
+    constexpr unsigned Frequencies[] = {2, 12, 24};
     static_assert(sizeof Frequencies / sizeof *Frequencies == Count);
     return index_ < Count ? Frequencies[index_] : 0;
 }
@@ -101,14 +103,31 @@ void InterleaveMatchWizard::startTone(uint32_t now, uint64_t timeUs) {
     if (step_ != Step::Reference) return;
     at_ = now;
     afterUs_ = timeUs + SettleMs * 1000;
+    deadlineUs_ = timeUs + TimeoutMs * 1000;
+    analysed_ = false;
+    impure_ = 0;
+    purity_ = {};
     issue_ = Issue::None;
     step_ = Step::Measuring;
 }
+bool InterleaveMatchWizard::fresh(const scope::FrameMetadata &m) const {
+    return m.timestampUs >= afterUs_ && m.timestampUs < deadlineUs_ &&
+           !(analysed_ && m.sequence == lastSequence_ && m.timestampUs == lastUs_);
+}
 void InterleaveMatchWizard::noFrame() {
-    if (step_ == Step::Measuring) retry(Issue::NoFrame);
+    if (step_ == Step::Measuring) retry(impure_ ? Issue::Impure : Issue::NoFrame);
+}
+void InterleaveMatchWizard::refuseImpure(float even, float odd) {
+    purity_ = {even, odd};
+    if (++impure_ >= PurityFrames) retry(Issue::Impure);
 }
 void InterleaveMatchWizard::take(const scope::FrameView &frame) {
-    if (step_ != Step::Measuring || !frame.valid() || !sameSetup(clockHz_, frame.metadata())) return;
+    if (step_ != Step::Measuring || !frame.valid()) return;
+    const auto &metadata = frame.metadata();
+    if (!sameSetup(metadata) || !fresh(metadata)) return;
+    analysed_ = true;
+    lastSequence_ = metadata.sequence;
+    lastUs_ = metadata.timestampUs;
     const auto original = frame.withInterleaveMatch(nullptr);
     const double target = Tau * frequencyMHz() * 1e6 / rate_.value();
     double omega = target;
@@ -118,31 +137,50 @@ void InterleaveMatchWizard::take(const scope::FrameView &frame) {
         std::abs(omega - target) > .005 * target) { retry(Issue::WrongFrequency); return; }
     if (!correlate(original, 0, Points, omega, tone, true) ||
         std::min(std::abs(tone[0].phasor), std::abs(tone[1].phasor)) < 12) { retry(Issue::Level); return; }
-    if (!clean(tone[0]) || !clean(tone[1])) { retry(Issue::Impure); return; }
-
-    if (index_ < Training) {
-        const Complex ratio = tone[1].phasor / tone[0].phasor;
-        training_[index_++] = {float(omega), float(ratio.real()), float(ratio.imag())};
-        if (index_ == Training && !fit()) fail(Issue::Fit);
-        else step_ = Step::Reference;
+    if (!clean(tone[0]) || !clean(tone[1])) {
+        refuseImpure(float(tone[0].residual / purityLimit(tone[0])), float(tone[1].residual / purityLimit(tone[1])));
         return;
     }
+
+    const Complex ratio = tone[1].phasor / tone[0].phasor;
+    // A lane's least-squares phasor over n points errs by about 2 sigma / sqrt(n), so the image of
+    // the pair is resolved down to about hypot(sigma A, sigma B) / sqrt(n) / |A|.
+    const double floor = std::hypot(tone[0].residual, tone[1].residual) / std::sqrt(Points / 2.0) /
+                         std::abs(tone[1].phasor);
+    tones_[index_] = {float(omega), float(ratio.real()), float(ratio.imag()), float(floor)};
+    if (index_ + 1 < Count) { ++index_; step_ = Step::Reference; return; }
+    if (!fit()) { index_ = Count; fail(Issue::Fit); return; }
+    // The deployed filter on this last frame: the same points before and after, its rounding included.
     const auto corrected = frame.withInterleaveMatch(&filter_);
     ToneFit check[2];
     if (!correlate(corrected, Match::Radius, Points - 2 * Match::Radius, omega, check, true)) {
         retry(Issue::Level); return;
     }
-    // Compare the same points before and after, including the deployed filter's rounding.
     correlate(original, Match::Radius, Points - 2 * Match::Radius, omega, tone, false);
-    acceptVerification(imageDb(tone), imageDb(check));
-}
-void InterleaveMatchWizard::acceptVerification(double before, double after) {
-    if (after > std::max(before + 1, -52.0)) { fail(Issue::Validation); return; }
-    improvement_[index_++ - Training] = float(before - after);
-    if (index_ < Count) { step_ = Step::Reference; return; }
-    std::sort(improvement_, improvement_ + Verification);
-    if (improvementDb() < 3) fail(Issue::Validation);
+    index_ = Count;
+    if (regressed(imageDb(tone), imageDb(check)) || !fitsTones()) fail(Issue::Validation);
     else step_ = Step::Review;
+}
+// The Q15 filter on each measured ratio r = A/B: the even lane becomes B' = B (1 - H), with H the
+// taps' response and r on the odd taps. Every tone must avoid a material regression, and the
+// median tone must improve by 3 dB. Tones whose ratios no regularized fit can follow fail here.
+bool InterleaveMatchWizard::fitsTones() const {
+    double improvement[Count];
+    for (unsigned i = 0; i < Count; ++i) {
+        const auto &tone = tones_[i];
+        const Complex ratio(tone.real, tone.imag);
+        Complex response;
+        for (unsigned k = 0; k < Match::Taps; ++k) {
+            const double angle = double(tone.omega) * (int(k) - int(Match::Radius));
+            const double tap = double(filter_.q15[k]) / Match::Unity;
+            response += tap * std::polar(1.0, angle) * ((k & 1) ? ratio : Complex(1, 0));
+        }
+        const double before = imageDb(ratio, 1, tone.floor), after = imageDb(ratio, 1.0 - response, tone.floor);
+        if (regressed(before, after)) return false;
+        improvement[i] = before - after;
+    }
+    std::sort(improvement, improvement + Count);
+    return improvement[Count / 2] >= 3;
 }
 bool InterleaveMatchWizard::fit() {
     constexpr unsigned Taps = Match::Taps;
@@ -150,7 +188,7 @@ bool InterleaveMatchWizard::fit() {
     for (unsigned j = 0; j < Taps; ++j)
         for (unsigned k = 0; k < Taps; ++k)
             equation[j][k] = ((j + k) & 1 ? -1 : 1) * .35 * .35 + (j == k ? .25 : 0);
-    for (const auto &tone : training_) {
+    for (const auto &tone : tones_) {
         Complex row[Taps];
         const Complex ratio(tone.real, tone.imag), target = 1.0 - ratio;
         for (unsigned k = 0; k < Taps; ++k)
@@ -163,7 +201,8 @@ bool InterleaveMatchWizard::fit() {
         }
     }
     // Ridge regularization makes the normal matrix positive definite, including
-    // where a measured frequency leaves the imaginary part nearly redundant.
+    // where a measured frequency leaves the imaginary part nearly redundant. Above the
+    // highest tone only this and the Nyquist term above shape the taps.
     for (unsigned j = 0; j < Taps; ++j) {
         const double pivot = equation[j][j];
         if (!(pivot > 0)) return false;

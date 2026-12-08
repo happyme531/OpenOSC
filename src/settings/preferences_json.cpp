@@ -24,6 +24,9 @@ constexpr const char *batteryDisplays[] = {"icon","volts","percent"};
 // (GitHub #170) is unknown to firmware before it, which then refuses the whole file.
 constexpr const char *usbControllers[] = {"disabled","enabled","auto"};
 static_assert(sizeof usbControllers / sizeof *usbControllers == Preferences::UsbControllerCount);
+// companion.wifi_mode (Preferences::companionWifiMode()): the protocol::Mode index {Off, Station,
+// AccessPoint}; absent in older files: off.
+constexpr const char *companionWifiModes[] = {"off","station","access_point"};
 template<class T> bool number(JsonObjectConst object, const char *key, T &value) {
     if (!object.containsKey(key))
         return true;
@@ -70,6 +73,16 @@ bool PreferencesJson::parse(const char *input, size_t bytes, Preferences &output
         if (!indicators["swap_channels"].is<bool>()) return false;
         candidate.swapChannels = indicators["swap_channels"].as<bool>();
     }
+    if (indicators.containsKey("scope_adjustment_popups")) { // GitHub #395; absent in older files: off.
+        if (!indicators["scope_adjustment_popups"].is<bool>()) return false;
+        candidate.scopeAdjustmentPopups = indicators["scope_adjustment_popups"].as<bool>();
+    }
+    // GitHub #418: absent in files from before the DMM had its own choice, where the Scope's covered both.
+    candidate.meterAdjustmentPopups = candidate.scopeAdjustmentPopups;
+    if (indicators.containsKey("dmm_adjustment_popups")) {
+        if (!indicators["dmm_adjustment_popups"].is<bool>()) return false;
+        candidate.meterAdjustmentPopups = indicators["dmm_adjustment_popups"].as<bool>();
+    }
     if (indicators.containsKey("tooltips_off")) { // GitHub #108; absent in older files: every kind shown.
         if (!indicators["tooltips_off"].is<unsigned>() || !Tooltips::valid(indicators["tooltips_off"].as<unsigned>())) return false;
         candidate.tooltipsHidden = uint8_t(indicators["tooltips_off"].as<unsigned>());
@@ -105,6 +118,10 @@ bool PreferencesJson::parse(const char *input, size_t bytes, Preferences &output
         while (index < IdleSettings::WakeCount && std::strcmp(name, IdleSettings::WakeKeys[index])) ++index;
         candidate.idle.wake = index < IdleSettings::WakeCount ? IdleSettings::Wake(index) : IdleSettings::Wake::Off;
     }
+    // utc_offset_minutes (Settings > Wireless Module > Time zone): absent in older files, not a whole number
+    // or not one of the time zones' offsets (a hand-edited file): UTC. Never a reason to refuse the file.
+    if (root["utc_offset_minutes"].is<long>())
+        candidate.utcOffsetQuarters = companion::TimeZone::fromMinutes(root["utc_offset_minutes"].as<long>());
     if (root.containsKey("hold_ms")) {
         if (!root["hold_ms"].is<unsigned>()) return false;
         const unsigned ms = root["hold_ms"].as<unsigned>();
@@ -134,6 +151,20 @@ bool PreferencesJson::parse(const char *input, size_t bytes, Preferences &output
         while (index < Preferences::UsbControllerCount && std::strcmp(name, usbControllers[index])) ++index;
         if (index == Preferences::UsbControllerCount) return false;
         candidate.usbController = index;
+    }
+    // companion: Wireless Module retention (power, Wi-Fi mode, whether one is fitted). Absent in older
+    // files, or a value this firmware does not know: power off, mode off, none fitted. Never a reason to
+    // refuse the file.
+    if (root.containsKey("companion")) {
+        const auto companion = root["companion"].as<JsonObjectConst>();
+        if (companion["power"].is<bool>()) candidate.setCompanionPower(companion["power"].as<bool>());
+        if (companion["installed"].is<bool>()) candidate.setCompanionInstalled(companion["installed"].as<bool>());
+        if (companion["wifi_mode"].is<const char *>()) {
+            const char *name = companion["wifi_mode"].as<const char *>();
+            unsigned index = 0;
+            while (index < 3 && std::strcmp(name, companionWifiModes[index])) ++index;
+            if (index < 3) candidate.setCompanionWifiMode(uint8_t(index)); // Unknown: off.
+        }
     }
     const auto timing = root["scope"].as<JsonObjectConst>();
     if (timing.containsKey("timebase_ns")) {
@@ -222,6 +253,10 @@ bool PreferencesJson::parse(const char *input, size_t bytes, Preferences &output
         if (!generator["last_output"].is<bool>()) return false;
         candidate.generatorLastOutput=generator["last_output"].as<bool>();
     }
+    if (generator.containsKey("reference_output")) {
+        if (!generator["reference_output"].is<bool>()) return false;
+        candidate.generatorReference = generator["reference_output"].as<bool>();
+    }
     if (generator.containsKey("shape")) {
         if (!generator["shape"].is<const char *>())
             return false;
@@ -276,12 +311,25 @@ size_t PreferencesJson::encode(const Preferences &values, char *output, size_t c
     document["display"]["tooltips_off"] = unsigned(values.tooltipsHidden); // A bit per kind hidden (Tooltips).
     document["display"]["clock_indicator"] = values.clockIndicator == 1;
     document["display"]["swap_channels"] = values.swapChannels == 1;
+    if (values.scopeAdjustmentPopups) document["display"]["scope_adjustment_popups"] = true; // Off: as older files.
+    // Both off: as older files. Written beside the Scope's key (which older files read as both screens).
+    if (values.scopeAdjustmentPopups || values.meterAdjustmentPopups)
+        document["display"]["dmm_adjustment_popups"] = values.meterAdjustmentPopups;
+    if (values.utcOffsetQuarters) document["utc_offset_minutes"] = companion::TimeZone::minutes(values.utcOffsetQuarters); // UTC: as older files.
     document["hold_ms"] = values.holdMs();
     document["display"]["battery"] = batteryDisplays[values.batteryDisplay];
     document["power"]["battery_gain_permille"] = int(values.batteryGainPermille);
     document["power"]["battery_offset_mv"] = int(values.batteryOffsetMv);
     if (values.idle.wake != IdleSettings::Wake::Off) document["power"]["wake"] = IdleSettings::WakeKeys[unsigned(values.idle.wake)];
     document["usb"]["controller"] = usbControllers[values.usbController];
+    // companion: Wireless Module retention. Written only when it differs from the defaults (power off,
+    // mode off, none fitted), so default settings and older files stay unchanged.
+    if (values.companionState) {
+        auto companion = document.createNestedObject("companion");
+        if (values.companionPower()) companion["power"] = true;
+        if (values.companionWifiMode()) companion["wifi_mode"] = companionWifiModes[values.companionWifiMode()];
+        if (values.companionInstalled()) companion["installed"] = true;
+    }
     document["scope"]["timebase_ns"] = values.timebaseNs;
     auto channels = document["scope"].createNestedArray("millivolts_per_division");
     channels.add(values.millivolts[0]);
@@ -296,6 +344,7 @@ size_t PreferencesJson::encode(const Preferences &values, char *output, size_t c
     document["generator"]["square_drive"] = generatorDrives[values.generatorSquareDrive];
     document["generator"]["startup_output"] = generatorStartups[values.generatorStartup];
     document["generator"]["last_output"] = bool(values.generatorLastOutput);
+    if (!values.generatorReference) document["generator"]["reference_output"] = false;
     arrangement(document["generator"].as<JsonObject>(), "arrangement", values.generatorArrangement);
     document["generator"]["minimum_code"] = values.generatorMinimumCode;
     document["generator"]["maximum_code"] = values.generatorMaximumCode;

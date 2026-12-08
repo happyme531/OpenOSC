@@ -13,10 +13,18 @@
 #include <cmath>
 
 namespace openosc::scope {
+uint64_t CaptureDma::triggerCursor() const {
+    uint64_t lanes[4]; laneCounts(lanes);
+    return CircularProgress::prefix(lanes);
+}
+void CaptureDma::triggerArmed() {
+    if (trigger_.mode == TriggerMode::Auto || trigger_.qualified()) return;
+    CriticalSection guard;
+    armCursor_=triggerCursor();
+}
 void CaptureDma::triggerEvent(bool external) {
     CriticalSection guard;
-    uint64_t lanes[4]; laneCounts(lanes);
-    eventCursor_=CircularProgress::prefix(lanes);
+    eventCursor_=triggerCursor();
     comparatorEvent_=external;
 }
 void CaptureDma::freezeRecord() {
@@ -107,11 +115,13 @@ void CaptureDma::publishTriggered() {
     const uint16_t *banks[4]={buffer_.lanes[0],buffer_.lanes[1],buffer_.lanes[2],buffer_.lanes[3]};
     const FrameView ring(metadata,banks,buffer_.wordsPerLane(),buffer_.split() ? &split_ : nullptr);
     const uint32_t target=event<=first ? 0 : uint32_t(std::min<uint64_t>(metadata.samples-1,event-first));
+    const uint64_t armed=armCursor_*k;
+    const uint32_t arm=armed<=first ? 0 : uint32_t(std::min<uint64_t>(metadata.samples,armed-first));
     // A video field or line recurs only every 20-40 ms, so Auto waits at least three frames for one.
     const uint32_t wait=std::max<uint32_t>(autoWaitMs(requestedSamples_,metadata.samplesPerSecond),
                                            trigger_.type==TriggerType::Video ? 120 : 0);
     const bool waited=!autoWaiting_ || Board::milliseconds()-autoSince_>=wait;
-    auto frame=TriggerRecord::select(ring,trigger_,requestedSamples_,target,forced_,comparatorEvent_,waited);
+    auto frame=TriggerRecord::select(ring,trigger_,requestedSamples_,target,forced_,comparatorEvent_,waited,arm);
     if (!frame.valid()) {
         if (trigger_.qualified()) ++misses_;
         mailbox_.cancel(); status_=DataStatus::NoData; return; // A comparator event must agree with the raw edge.

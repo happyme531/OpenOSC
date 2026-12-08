@@ -72,6 +72,7 @@ const char *lineRole(Protocol p, bool first, const decoding::Settings &s) { // T
     case Protocol::OneWire: return "DQ";
     case Protocol::Ws2812: return "DIN";
     case Protocol::Ir: return "IR";
+    case Protocol::Dshot: return "SIG";
     case Protocol::Mdio: return (s.channel == 0) == first ? "MDC" : "MDIO";
     case Protocol::I2c: return (s.i2c.sdaChannel == 0) == first ? "SDA" : "SCL";
     case Protocol::Spi: return (s.spi.clockChannel == 0) == first ? "SCLK" : tr(TextId::DecoderDataLine);
@@ -102,6 +103,10 @@ void DecoderProperties::layout() {
     case Protocol::Ws2812: add(R::Line); break;
     case Protocol::Ir: add(R::Line); break;
     case Protocol::Mdio: add(R::Line); break; // MDC's channel; MDIO on the other.
+    case Protocol::Mavlink: for (R r : {R::Line, R::UartBaud, R::IdleLevel}) add(r); break; // 8N1, LSB first.
+    case Protocol::Sbus: for (R r : {R::Line, R::IdleLevel}) add(r); break; // 100 kBd 8E2; the toggle picks the polarity.
+    case Protocol::Crsf: for (R r : {R::Line, R::IdleLevel}) add(r); break; // 420 kBd 8N1; idle high by default.
+    case Protocol::Dshot: for (R r : {R::Line, R::IdleLevel}) add(r); break; // Auto bit rate.
     case Protocol::Can: for (R r : {R::CanSource, R::CanBitrate, R::SamplePoint, R::DataBitrate, R::DataSamplePoint}) add(r); break;
     case Protocol::Rs485: case Protocol::Dmx512: case Protocol::Modbus:
         add(R::Rs485Source);
@@ -167,7 +172,7 @@ TextId DecoderProperties::nameId(unsigned i) const {
     case R::Parity: return T::DecoderParity;
     case R::StopBits: return T::DecoderStopBits;
     case R::BitOrder: case R::SpiOrder: return T::DecoderBitOrder;
-    case R::IdleLevel: return T::DecoderIdleLevel;
+    case R::IdleLevel: return settings_.protocol == Protocol::Dshot ? T::Mode : T::DecoderIdleLevel;
     case R::Sda: return T::DecoderSdaScl;
     case R::Sclk: return T::DecoderSclkData;
     case R::SpiMode: return T::DecoderSpiMode;
@@ -262,7 +267,10 @@ unsigned DecoderProperties::option(unsigned i) const {
     case R::Parity: return s.uart.parity;
     case R::StopBits: return s.uart.stopHalfBits - 2u;
     case R::BitOrder: return s.uart.msbFirst;
-    case R::IdleLevel: return s.uart.inverted;
+    case R::IdleLevel:
+        if (s.protocol == Protocol::Sbus) return s.sbusNormal;
+        if (s.protocol == Protocol::Dshot) return s.dshotBidirectional;
+        return s.uart.inverted;
     case R::Sda: return s.i2c.sdaChannel;
     case R::Sclk: return s.spi.clockChannel;
     case R::SpiMode: return s.spi.mode;
@@ -296,7 +304,11 @@ void DecoderProperties::optionName(unsigned i, unsigned index, char *output, siz
     case R::Parity: text(index < 5 ? parities[index] : T::Count); break;
     case R::StopBits: std::snprintf(output, capacity, "%s", index < 3 ? stops[index] : ""); break;
     case R::BitOrder: case R::SpiOrder: text(index ? T::DecoderMsbFirst : T::DecoderLsbFirst); break;
-    case R::IdleLevel: text(index ? T::DecoderIdleInverted : T::LevelHigh); break;
+    case R::IdleLevel: // SBUS defaults to inverted (idle low, standard) at index 0; index 1 is a non-inverted tap.
+        if (settings_.protocol == Protocol::Sbus) text(index ? T::DecoderNormalIdleHigh : T::DecoderInvertedIdleLow);
+        else if (settings_.protocol == Protocol::Dshot) text(index ? T::DecoderDshotBidirectional : T::DecoderDshotNormal);
+        else text(index ? T::DecoderIdleInverted : T::LevelHigh);
+        break;
     case R::SpiMode: std::snprintf(output, capacity, "%s", index < 4 ? modes[index] : ""); break;
     case R::WordBits: std::snprintf(output, capacity, "%u", index + 4); break;
     case R::WordStart: text(index ? T::DecoderManualStart : T::DecoderAfterPause); break;
@@ -344,7 +356,11 @@ bool DecoderProperties::choose(unsigned i, unsigned index) {
     case R::Parity: s.uart.parity = uint8_t(index); break;
     case R::StopBits: s.uart.stopHalfBits = uint8_t(index + 2); break;
     case R::BitOrder: s.uart.msbFirst = uint8_t(index); break;
-    case R::IdleLevel: s.uart.inverted = uint8_t(index); break;
+    case R::IdleLevel:
+        if (s.protocol == Protocol::Sbus) s.sbusNormal = uint8_t(index);
+        else if (s.protocol == Protocol::Dshot) s.dshotBidirectional = uint8_t(index);
+        else s.uart.inverted = uint8_t(index);
+        break;
     case R::Sda: s.i2c.sdaChannel = uint8_t(index); break;
     case R::Sclk: s.spi.clockChannel = uint8_t(index); break;
     case R::SpiMode: s.spi.mode = uint8_t(index); break;

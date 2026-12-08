@@ -11,6 +11,8 @@
 #include "openosc/data/performance.hpp"
 #include "openosc/platform/idle_policy.hpp"
 #include "openosc/board/capabilities.hpp"
+#include "openosc/companion/buzzer.hpp"
+#include "openosc/companion/signal_levels.hpp"
 
 namespace openosc::scope { struct BodePoint; }
 namespace openosc::scpi {
@@ -62,7 +64,7 @@ struct MenuRow {
     char text[64] = "";
 };
 // The protocol's SCPI name (DECode:PROTocol, DECode:RESult?): OFF, UART, I2C, SPI, LIN, CAN, RS232,
-// RS485, DMX512, ONEWIRE, MODBUS, WS2812, IR, MDIO. CANFD is an alias of CAN.
+// RS485, DMX512, ONEWIRE, MODBUS, WS2812, IR, MDIO, MAVLINK, SBUS, CRSF, DSHOT. CANFD is an alias of CAN.
 const char *decodeProtocolName(decoding::Protocol protocol);
 // Called only by the foreground dispatcher. A frame remains leased until releaseFrame().
 class Backend {
@@ -149,6 +151,9 @@ public:
     virtual bool remote(bool enabled) = 0;
     virtual bool performance(PerformanceSnapshot &) const { return false; }
     virtual bool wirelessStatus(char *, size_t) const { return false; }
+    virtual companion::SignalLevels wirelessSignals() const { return {}; }
+    virtual companion::BuzzerStatus wirelessBuzzerStatus() const { return {}; }
+    virtual bool wirelessBuzzer(const companion::BuzzerNote *, size_t) { return false; }
     // Interleave CH1 (ZT703S, ACQ:INTerleave): whether the board has the choice, the choice (saved like
     // the menu's), whether the request in force interleaves now and what keeps it from it
     // (InterleaveConditions bits). Without a backend for it: unsupported, off accepted.

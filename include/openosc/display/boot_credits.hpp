@@ -6,7 +6,7 @@ struct CreditGroup {
     const uint16_t *starts;
     const uint16_t *positions; // Pixel offsets from the top left of a slot.
     const uint8_t *colors;
-    const uint16_t (*palette)[2]; // Colors baked for the even and odd row backgrounds.
+    const uint16_t *palette;
     uint16_t origin;
     uint8_t count;
 };
@@ -32,7 +32,7 @@ void drawCredits(const CreditGroup &group, uint16_t *frame, uint32_t &seed,
         const unsigned row = slot / columns;
         auto *cell = frame + group.origin + row * rowStride + (slot % columns) * columnWidth;
         for (unsigned i = group.starts[name]; i < group.starts[name + 1]; ++i)
-            cell[group.positions[i]] = group.palette[group.colors[i]][row & 1];
+            cell[group.positions[i]] = group.palette[group.colors[i]];
     }
 }
 } // namespace openosc::boot_splash

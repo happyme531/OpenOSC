@@ -30,8 +30,7 @@ private:
 int main() {
     using namespace openosc;
     StackGuard::arm(); // The lowest stack words, far below main's frame now; checked by the main loop.
-    boot_splash::Style bootStyle;
-    const bool bootFrame = Display::takeBootFrame(&bootStyle);
+    const bool bootFrame = Display::takeBootFrame();
     if (!Board::initialize(bootFrame)) Watchdog::fatal(boot_diagnostics.error);
     BootTiming::mark(BootTiming::Start);
     BatteryMonitor battery;
@@ -39,7 +38,7 @@ int main() {
     McuTemperature mcuTemperature;
     const auto startupTemperature = mcuTemperature.captureStartup();
     LvglDisplay display;
-    const bool bootDisplayReady = display.showBootSplash(bootFrame, bootStyle);
+    const bool bootDisplayReady = display.showBootSplash(bootFrame);
     boot_diagnostics.factoryCrc = Crc32::compute(reinterpret_cast<const void*>(layout::FactoryBase), layout::FactoryBytes);
     BootTiming::mark(BootTiming::Crc);
     NorFlash nor;

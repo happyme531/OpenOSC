@@ -2,8 +2,11 @@
 #include "openosc/data/decimal.hpp"
 #include "openosc/decode/protocols/can_fd_view.hpp"
 #include "openosc/decode/protocols/dmx.hpp"
+#include "openosc/decode/protocols/mavlink.hpp"
 #include "openosc/decode/protocols/onewire.hpp"
 #include "openosc/decode/protocols/modbus.hpp"
+#include "openosc/decode/protocols/crsf.hpp"
+#include "openosc/decode/protocols/dshot.hpp"
 #include "openosc/decode/protocols/ws2812.hpp"
 #include "openosc/decode/protocols/ir.hpp"
 #include "openosc/decode/protocols/mdio.hpp"
@@ -72,9 +75,20 @@ const char *kindName(uint8_t kind) {
     case Ws2812Fragment: return "ws2812_fragment";
     case IrNecFrame: return "ir_nec_frame";
     case IrNecRepeat: return "ir_nec_repeat";
+    case IrRc5Frame: return "ir_rc5_frame";
+    case IrRc6Frame: return "ir_rc6_frame";
     case IrFragment: return "ir_fragment";
     case MdioFrame: return "mdio_frame";
     case MdioFragment: return "mdio_fragment";
+    case MavlinkFrame: return "mavlink_frame";
+    case MavlinkFragment: return "mavlink_fragment";
+    case SbusFrame: return "sbus_frame";
+    case SbusFragment: return "sbus_fragment";
+    case CrsfFrame: return "crsf_frame";
+    case CrsfFragment: return "crsf_fragment";
+    case DshotFrame: return "dshot_frame";
+    case DshotFragment: return "dshot_fragment";
+    case DshotTelemetry: return "dshot_telemetry";
     default: return nullptr;
     }
 }
@@ -416,8 +430,13 @@ bool DecodeCsvStream::simple(unsigned column, const DecodeEvent &e) {
         else if (dmx) hex(DmxDecoder::startCode(e), 2); // The START code.
         else if (oneWireCommand(e)) hex(OneWireDecoder::command(e), 2); // The ROM command.
         else if (e.kind == ModbusFrame) hex(ModbusDecoder::address(e), 2);
+        else if (e.kind == MavlinkFrame) hex(MavlinkDecoder::messageId(e), MavlinkDecoder::v2(e) ? 6 : 2); // The message ID.
+        else if (e.kind == CrsfFrame) hex(CrsfDecoder::type(e), 2); // The frame type.
+        else if (e.kind == DshotFrame) hex(DshotDecoder::throttle(e), 3); // The throttle value.
+        else if (e.kind == DshotTelemetry) hex(DshotDecoder::value12(e), 3); // The 12-bit reply value.
         else if (e.kind == Ws2812Pixel) hex(Ws2812Decoder::led(e), 4); // The LED number.
         else if (e.kind == IrNecFrame && IrDecoder::bits(e) >= 8) hex(IrDecoder::address(e), IrDecoder::addressBits(e) / 4);
+        else if (e.kind == IrRc5Frame || (e.kind == IrRc6Frame && !IrDecoder::rc6Mode(e))) hex(IrDecoder::address(e), 2);
         else if (mdioWhole(e)) hex(MdioDecoder::phy(e), 2); // The PHY address.
         break;
     case IdBits:
@@ -425,8 +444,14 @@ bool DecodeCsvStream::simple(unsigned column, const DecodeEvent &e) {
         else if (linPid(e)) integer(6);
         else if (known) integer(v.extended ? 29 : 11);
         else if (dmx || oneWireCommand(e) || e.kind == ModbusFrame) integer(8);
+        else if (e.kind == MavlinkFrame) integer(MavlinkDecoder::v2(e) ? 24 : 8);
+        else if (e.kind == CrsfFrame) integer(8);
+        else if (e.kind == DshotFrame) integer(11);
+        else if (e.kind == DshotTelemetry) integer(12);
         else if (e.kind == Ws2812Pixel) integer(16);
         else if (e.kind == IrNecFrame && IrDecoder::bits(e) >= 8) integer(IrDecoder::addressBits(e));
+        else if (e.kind == IrRc5Frame) integer(5);
+        else if (e.kind == IrRc6Frame && !IrDecoder::rc6Mode(e)) integer(8);
         else if (mdioWhole(e)) integer(5);
         break;
     case LinPid: if (linPid(e)) hex(e.field & 0xFFu, 2); break;
@@ -446,6 +471,9 @@ bool DecodeCsvStream::simple(unsigned column, const DecodeEvent &e) {
         else if (crcBits) put(crcBits == 15 ? "crc15" : crcBits == 17 ? "crc17" : "crc21");
         else if (oneWireRom(e)) put("crc8");
         else if (e.kind == ModbusFrame) put("crc16");
+        else if (e.kind == MavlinkFrame && MavlinkDecoder::crcChecked(e)) put("crc16_mavlink");
+        else if (e.kind == CrsfFrame) put("crc8_dvbs2");
+        else if (e.kind == DshotFrame) put("crc4_dshot");
         break;
     case CrcState:
         // CAN: the CRC sequence alone (a stuff count verdict is in sbc_parity / sbc_value).
@@ -454,18 +482,23 @@ bool DecodeCsvStream::simple(unsigned column, const DecodeEvent &e) {
         else if (oneWireRom(e)) put(e.flags & CheckFailed ? "failed" : "ok");
         else if (e.kind == OneWireTransaction && (e.flags & NotChecked)) put("not_checked");
         else if (e.kind == ModbusFrame) put(!modbusChecked(e) ? "not_checked" : e.flags & CheckFailed ? "failed" : "ok");
+        else if (e.kind == MavlinkFrame) put(!MavlinkDecoder::crcChecked(e) ? "not_checked" : e.flags & CheckFailed ? "failed" : "ok");
+        else if (e.kind == CrsfFrame) put(e.flags & NotChecked ? "not_checked" : e.flags & CheckFailed ? "failed" : "ok");
+        else if (e.kind == DshotFrame) put(e.flags & CheckFailed ? "failed" : "ok");
         break;
     case CrcReceived: // Whole: 4, 5 or 6 hex digits (CRC-15, -17, -21).
         if (linVerified(e)) hex(e.aux & 0xFFu, 2);
         else if (can && v.crcBits) hex(v.crcReceived, CanFdView::hexDigits(v.crcBits));
         else if (oneWireRom(e)) hex(element(*set_, e, 7), 2);
         else if (modbusChecked(e)) hex(ModbusDecoder::crcReceived(e), 4);
+        else if (e.kind == DshotFrame) hex(DshotDecoder::crcReceived(e), 1);
         break;
     case CrcCalculated:
         if (linVerified(e)) hex((e.aux >> 8) & 0xFFu, 2);
         else if (can && v.crcBits) hex(v.crcCalculated, CanFdView::hexDigits(v.crcBits));
         else if (oneWireRom(e)) hex(OneWireDecoder::romCrc(e), 2);
         else if (modbusChecked(e)) hex(ModbusDecoder::crcCalculated(e), 4);
+        else if (e.kind == DshotFrame) hex(DshotDecoder::crcComputed(e), 1);
         break;
     case Ack:
         // I2C: the transaction's summary, on its last segment (earlier ones hold it as it was then).

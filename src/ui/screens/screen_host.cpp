@@ -95,7 +95,7 @@ void ScreenHost::build(lv_obj_t *parent, const Theme &theme) {
     lv_obj_set_size(chrome_, StatusBarLayout::Width, StatusBarLayout::Height);
     lv_obj_set_scrollable(chrome_, false);
     lv_obj_set_style_bg_opa(chrome_, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(chrome_, lv_color_hex(theme.background), 0);
+    chromeBackground(theme.background);
     auto *pill = elements_.get(ElementId::Status);
     lv_obj_set_parent(pill, chrome_);
     lv_obj_set_style_pad_hor(pill, StatusBarLayout::PillPadding, 0);
@@ -146,6 +146,7 @@ void ScreenHost::activate(MeasurementMode mode) {
     // apply() raises every element (its z order): the DMM's AC frequency goes back over them, over the
     // trend's plot in the measurements block.
     lv_obj_move_foreground(meterSummary_.secondary());
+    lv_obj_move_foreground(meterSummary_.dbm());
     auto *reading = elements_.get(ElementId::Reading);
     MeterReading::release(reading);
     lv_obj_remove_local_style_prop(reading, LV_STYLE_TEXT_ALIGN, 0);
@@ -173,9 +174,10 @@ void ScreenHost::scopeTheme(const Theme *theme, const ScopeLook *look, bool appl
     if (!root_ || mode_ != MeasurementMode::Oscilloscope || overlay_) return;
     restore(shell()); // The pill as it was (activate resets its box, font and colours).
 }
+void ScreenHost::chromeBackground(uint32_t color) { lv_obj_set_style_bg_color(chrome_, lv_color_hex(color), 0); }
 void ScreenHost::paintScope() {
     const auto &t = theme();
-    lv_obj_set_style_bg_color(chrome_, lv_color_hex(t.background), 0);
+    chromeBackground(t.background);
     waveform_.colors(t);
     if (scopeLook_ && mode_ == MeasurementMode::Oscilloscope)
         waveform_.roles(scopeLook_->color(ScopeRole::Trigger), scopeLook_->color(ScopeRole::TagText), scopeLook_->color(ScopeRole::Readout));

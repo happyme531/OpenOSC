@@ -57,15 +57,26 @@ public:
     // controller): the record's transitions through BaudEstimator (a candidate), then all of them again
     // through BaudValidator (that rate, half and a third: exactly one clean, at least MinFrames correct
     // characters and at most one bad per eight). Bounded slices as a decode; revoked as one; decoding
-    // waits meanwhile (no record is taken). False: not UART, a record running, no scale, channel off.
+    // waits meanwhile (no record is taken). False: not UART, a record running, no scale, channel off;
+    // `why`, when given, then says which source problem as a decode's status would (else Unsupported).
     struct BaudSearch {
         enum class State : uint8_t { Idle, Running, Done, Cancelled };
+        // Done without a confirmed hint: why, so the user can be told what to change.
+        enum class Miss : uint8_t {
+            None,         // Confirmed, or not done.
+            Threshold,    // Auto hysteresis: the threshold is outside the record's range.
+            FewEdges,     // Fewer than 8 edge intervals agree on a bit time (an idle line, glitches).
+            BitsTooShort, // No candidate: the edges are under 2 points apart (BaudEstimator::undersampled).
+            NoCleanRate,  // No rate gives MinFrames clean characters: the format, or too few characters.
+            TwoRates,     // More than one rate decodes cleanly (a harmonic).
+        };
         State state = State::Idle;
+        Miss miss = Miss::None;
         protocols::BaudHint hint;  // Done: hint.confirmed only may be offered to the user.
         RecordKey key;             // The record it was found on.
         uint32_t settingsHash = 0; // The settings in force then (a change makes it stale).
     };
-    bool searchBaud(scope::FrameLease &lease);
+    bool searchBaud(scope::FrameLease &lease, DecodeStatus *why = nullptr);
     const BaudSearch &baudSearch() const { return search_; }
     bool measuring() const { return measuring_ && lease_.valid(); } // Auto: the record's swing is being read.
     unsigned searchPercent() const { return task_ != Task::Decode && lease_.valid() && lease_.view().metadata().samples

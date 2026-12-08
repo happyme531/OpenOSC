@@ -123,6 +123,7 @@ void TriggerGate::elapsed() {
         // line unmasked. Masked through the prefill, it holds no request; from here every edge is
         // taken, after this ISR returns (the same priority).
         if (line_==(1U<<15)) Interrupts::attach(EXTI15_10_IRQn,exti15,3); else Interrupts::attach(EXTI0_IRQn,exti0,3);
+        if (sink_) sink_->triggerArmed();
         EXTI->IMR1=imr_|line_;
         // Auto timeout: one record (an edge a period away is still found), 20 ms to 1 s.
         if (settings_.mode==TriggerMode::Auto) delay(std::clamp<uint64_t>(recordTicks_,clock_/50,clock_));

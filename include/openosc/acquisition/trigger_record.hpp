@@ -23,8 +23,12 @@ public:
     // Qualified triggers (TriggerSettings::qualified) take the qualified point (TriggerQualifier) in
     // place of the edge, found in one pass for both windows; their event is a candidate's trigger
     // point and uses the same Auto rearm rule. Video can also rearm an unmatched timed search.
+    // With an arming cursor, a Normal/Single comparator event prefers the first edge after arming
+    // near its interrupt cursor, which can be late enough to fall within a burst. Interleaved
+    // captures prefer a crossing that has both ADCs past the level.
     static FrameView select(const FrameView &ring, const TriggerSettings &settings, uint32_t count, uint32_t target,
-                            bool forced = false, bool comparatorEvent = false, bool untriggered = true);
+                            bool forced = false, bool comparatorEvent = false, bool untriggered = true,
+                            uint32_t armed = UINT32_MAX);
     // Points the gate adds before arming and after the post-trigger part of a `count` record in a
     // ring of `capacity` whose `reserved` points are the late freeze's (SamplePlan::headroom): the
     // history select() needs to find an edge that fits on either side of the event. At most

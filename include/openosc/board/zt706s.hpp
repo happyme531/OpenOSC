@@ -13,7 +13,7 @@ struct Zt706s : Zt706sIdentity {
     // The generator is an external module on USART3 (PC10 TX / PC11 RX, generator::ModuleOutput); PA6
     // is the power key and PC6 the charge-status input, so neither 703S output driver runs here.
     // DMM: 66000 counts (ZT-706S manual, multimeter specifications, pp. 31-34).
-    static constexpr Capabilities Features{GeneratorDriver::SerialModule, false, true, DmmCounts::Counts66000, false};
+    static constexpr Capabilities Features{GeneratorDriver::SerialModule, false, true, DmmCounts::Counts66000, false, false};
     // Match the factory bootloader's power hold and leave the generator module control bit clear.
     static constexpr uint16_t BootPowerControlWord = 0x1000;
     // Control-word bit the module's output needs: the factory GEN sets it (init 0x1400), the factory

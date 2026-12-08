@@ -153,6 +153,7 @@
         "settings_pan_direction": "Pan direction",
         "settings_left_key_in_menus": "Left key in menus",
         "settings_swap_ch1_ch2": "Swap CH1/CH2",
+        "settings_adjustment_popups": {"full": "Adjustment pop-ups", "note": "Settings > Display choice (Off, DMM, Scope, Both: the wake_* texts): a short pop-up with the new scope value, scope mode, or multimeter function"},
         "settings_scope_shortcuts": "Scope shortcuts",
         "settings_generator_layout": "Generator layout",
         "settings_tooltips": "Tooltips",
@@ -161,6 +162,14 @@
         "settings_reading_digits_size": "Reading digits size",
         "settings_dmm_remember_function": "DMM: remember function",
         "settings_auto_key": "AUTO key",
+        "settings_auto_offset": {
+            "full": "AUTO vertical offset",
+            "note": "Scope shortcuts row: whether Auto Setup centres each waveform (Auto) or keeps its 0 V line"
+        },
+        "auto_offset_keep_zero": {
+            "full": "Keep 0 V",
+            "note": "AUTO vertical offset choice: Auto Setup scales V/div around each channel's 0 V line"
+        },
         "settings_f2_hold": "F2 hold",
         "settings_f4_hold": "F4 hold",
         "settings_keep_scope_zoom": "Keep zoom",
@@ -183,6 +192,7 @@
         "settings_clear_waveforms": "Clear waveforms",
         "settings_about": "About",
         "settings_storage": "Storage",
+        "settings_memory": "Memory",
         "settings_performance": "Performance",
         "settings_power": "Power",
         "settings_restore_settings": "Restore settings",
@@ -197,6 +207,7 @@
         "settings_wake_on_measurement": "Wake on measurement",
         "settings_power_off_hold": "Power-off hold",
         "settings_generator_at_startup": "Generator at startup",
+        "settings_generator_reference": "1 kHz reference",
         "settings_battery_gain": "Battery gain",
         "settings_battery_offset": "Battery offset",
         "settings_hardware_zero_pwm": "Hardware zero (PWM)",
@@ -236,6 +247,7 @@
         "page_tooltips": "TOOLTIPS",
         "page_about": "ABOUT",
         "page_storage": "STORAGE",
+        "page_memory": "MEMORY",
         "settings_language": "Language",
         "settings_path": {
             "full": "Settings",
@@ -334,6 +346,34 @@
         "storage_free_failed": "Cannot read free space ({code})",
         "storage_full": "Storage full",
         "storage_free": "Free: {size} KiB",
+        "memory_static": {
+            "full": "Static, KiB",
+            "short": "KiB"
+        },
+        "memory_used": "Used",
+        "memory_free": "Free",
+        "memory_size": "Size",
+        "memory_gui_heap": {
+            "full": "GUI heap",
+            "short": "Heap"
+        },
+        "memory_heap_detail": {
+            "full": "Peak {peak}, largest free block {block}",
+            "short": "Peak {peak}, largest block {block}",
+            "compact": "Peak {peak}, block {block}",
+            "args": [
+                "peak",
+                "block"
+            ]
+        },
+        "memory_note": {
+            "full": "{stack} free is stack room; the GUI heap is in {heap}",
+            "short": "{stack} free: stack; GUI heap in {heap}",
+            "args": [
+                "stack",
+                "heap"
+            ]
+        },
         "gain_probe_ratio": {
             "full": "{numerator}:{denominator} (input CH{channel})",
             "args": [
@@ -494,9 +534,17 @@
         "msg_no_record_to_zoom": "No record to zoom",
         "msg_maximum_zoom": "Maximum zoom",
         "msg_minimum_zoom": "Minimum zoom",
-        "msg_detect_baud_decoder_busy": "Detect baud: decoder busy",
-        "msg_detect_baud_needs_hold_the_record_to": "Detect baud needs HOLD (the record to measure)",
+        "msg_detect_baud_decoder_busy": "Detect baud: decoder busy\nWait until it finishes, then MENU again",
+        "msg_detect_baud_needs_hold_the_record_to": "Detect baud needs a held record\nCapture a few characters, press HOLD, then MENU",
         "msg_detect_baud_check_the_source_and_scale": "Detect baud: check the source and scale",
+        "msg_detect_baud_cannot_measure": {
+            "full": "Detect baud cannot measure\n{reason}",
+            "note": "The second line is one of the decoder's source texts (decode_channel_off, decode_coupling, decode_no_scale, decode_threshold_outside)"
+        },
+        "msg_detect_baud_few_edges": "No baud rate: too few clean edges\nCapture more characters or check the threshold",
+        "msg_detect_baud_bits_too_short": "No baud rate: bits too short to sample\nRaise the sample rate, then HOLD and MENU",
+        "msg_detect_baud_no_clean_rate": "No baud rate decodes cleanly\nCheck data bits, parity and stop bits, or capture more characters",
+        "msg_detect_baud_two_rates": "Two baud rates fit this record\nCapture other characters or set Baud by hand",
         "msg_raw_unavailable_jump_needs_the_decoded_record": "RAW UNAVAILABLE: Jump needs the decoded record held",
         "msg_cannot_retain_hold_frame_release_usb_waveform": "Cannot retain HOLD frame: release USB waveform",
         "msg_auto_setup": "Auto setup...",
@@ -662,7 +710,6 @@
         "msg_wireless_module": "WIRELESS MODULE",
         "msg_wi_fi_networks": "WI-FI NETWORKS",
         "msg_wi_fi_password": "WI-FI PASSWORD",
-        "msg_choose_and_add_each_character": "Choose and add each character",
         "msg_scanning": "Scanning...",
         "msg_select_a_network": "Select a network",
         "msg_disconnect_swd_debugger_before_enabling": "Disconnect SWD debugger before enabling",
@@ -1049,6 +1096,7 @@
         "meter_manual_junction": "Manual junction",
         "meter_temperature_units": "Temp units",
         "meter_serial": "Serial 115200",
+        "meter_diode_tones": "Diode tones",
         "meter_primary": "Primary",
         "meter_trend": "Trend",
         "trend_now": "Now",
@@ -1084,6 +1132,12 @@
         "hold_notice_stable": "HOLD: waits for one stable reading",
         "hold_notice_auto": "Auto HOLD skips near-zero V/A/F",
         "hold_notice_instant": "HOLD: the reading at the key",
+        "voltage_warning_row": "Voltage warning",
+        "voltage_warning_title": "VOLTAGE WARNING",
+        "voltage_warning_dc": "DC threshold",
+        "voltage_warning_ac": "AC threshold",
+        "voltage_warning_color": "Reading color",
+        "voltage_warning_notice": {"full": "Danger sign at or above a threshold", "note": "The DMM draws a high-voltage sign by the function sign at V DC/V AC readings at or above these thresholds"},
         "dmm_command_function": "function",
         "dmm_command_key": "key",
         "dmm_command_range": "range",
@@ -1131,19 +1185,11 @@
             ]
         },
         "calibration_key": "Calibration",
-        "match_check_tones": "Check tones",
-        "match_median_improvement": "Median improvement",
         "match_reference": "Reference",
-        "match_passed": "{count} passed",
+        "match_reference_frequency": "Reference frequency",
+        "match_sine_error_limit": "Sine error / limit",
         "match_fit_step": {
             "full": "Fit {step}/{steps}",
-            "args": [
-                "step",
-                "steps"
-            ]
-        },
-        "match_check_step": {
-            "full": "Check {step}/{steps}",
             "args": [
                 "step",
                 "steps"
@@ -1276,18 +1322,29 @@
         "companion_bluetooth": "Bluetooth LE",
         "companion_sleep_idle": "Sleep when idle",
         "companion_sync_time": "Sync time",
+        "companion_time_zone": "Time zone",
         "companion_utc": "UTC",
+        "companion_local_time": "Local time",
         "companion_network": "Network",
         "companion_address": "IPv4 address",
         "companion_ap_password": "AP password",
         "companion_ble_pin": "BLE PIN",
         "companion_development": "Development Mode",
-        "companion_character": "Character",
-        "companion_add_character": "Add character",
         "companion_delete_last": "Delete last",
         "companion_connect": "Connect",
+        "companion_space": "Space",
         "companion_secured": "Secured",
         "companion_open": "Open",
+        "companion_wifi_signal": "Wi-Fi RSSI",
+        "companion_ap_signal": "Min. client RSSI",
+        "companion_ble_signal": "BLE RSSI",
+        "companion_signal_good": "Good",
+        "companion_signal_fair": "Fair",
+        "companion_signal_weak": "Weak",
+        "companion_signal_value": {
+            "full": "{signal} dBm ({quality})",
+            "args": ["signal", "quality"]
+        },
         "companion_network_signal": {
             "full": "{security} {signal} dBm",
             "args": [
@@ -1295,7 +1352,6 @@
                 "signal"
             ]
         },
-        "companion_characters": "{count} chars",
         "companion_starting": "Starting",
         "companion_stopping": "Stopping",
         "companion_no_reply": "No reply",
@@ -1415,6 +1471,7 @@
         "boot_guard_not_confirmed_saved": "360 MHz start not confirmed; run mode set to 200 MHz",
         "pretrigger_value": "Pretrigger {value}",
         "pretrigger_for_run": "Pretrigger {value} for RUN",
+        "adjustment_for_run": {"full": "{parameter} for RUN", "args": ["parameter"], "note": "Title of a Scope pop-up for a change staged while the capture is held"},
         "pretrigger_at_maximum": "Pretrigger at 100%",
         "pretrigger_at_minimum": "Pretrigger at 0%",
         "midpoint_needs_capture": "50% needs a completed channel capture",
@@ -1581,6 +1638,7 @@
         "controls_fft_remove_dc": "FFT remove DC",
         "controls_fft_full_rate": "FFT full rate",
         "controls_fft_averages": "FFT averages",
+        "controls_fft_thd": "THD",
         "controls_counter_source": "Counter",
         "controls_counter_average": "Readings averaged",
         "controls_counter_decimals": "Decimals",
@@ -1774,6 +1832,8 @@
         "decoder_parity": "Parity",
         "decoder_stop_bits": "Stop bits",
         "decoder_bit_order": "Bit order",
+        "decoder_dshot_bidirectional": "Bidirectional",
+        "decoder_dshot_normal": "Unidirectional",
         "decoder_idle_level": "Idle level",
         "decoder_sda_scl": "SDA / SCL",
         "decoder_sclk_data": "SCLK / data",
@@ -1867,6 +1927,7 @@
         "gain_input": "Input",
         "gain_retry_ground_row": "Retry ground",
         "gain_ground": "Ground",
+        "gain_reference_voltage": "Reference voltage",
         "gain_reference_applied": "Reference applied",
         "gain_measured_span": "Measured span",
         "gain_correction": "Correction",

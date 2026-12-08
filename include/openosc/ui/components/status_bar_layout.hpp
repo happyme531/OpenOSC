@@ -52,8 +52,25 @@ struct StatusBarLayout {
     static constexpr Column OverviewDense{ClockBesideText.x - ClockGap - Overview.width, Overview.width};
     static constexpr Column GeneratorDense{OverviewDense.x - DenseGap - Generator.width, Generator.width};
     static constexpr Column UsbDense{GeneratorDense.x - DenseGap - Usb.width, Usb.width};
+    // The wireless glyph (9 px, StatusIcons::Width): 2 px before the battery, or 2 px before the profile
+    // glyph while the clock slot runs. A text battery moves it left and closes Overview/GEN/USB up a step
+    // further left (Dense2); the counter, ending at the same column, yields its right end to Dense2.
+    static constexpr int WifiWidth = 9;
+    static constexpr Column WifiIconClockOff{BatteryIcon.x - ClockGap - WifiWidth, WifiWidth};
+    static constexpr Column WifiIconClockOn{ClockBesideIcon.x - ClockGap - WifiWidth, WifiWidth};
+    static constexpr Column WifiTextClockOff{BatteryText.x - ClockGap - WifiWidth, WifiWidth};
+    static constexpr Column WifiTextClockOn{ClockBesideText.x - ClockGap - WifiWidth, WifiWidth};
+    static constexpr Column OverviewDense2{WifiTextClockOn.x - DenseGap - Overview.width, Overview.width};
+    static constexpr Column GeneratorDense2{OverviewDense2.x - DenseGap - Generator.width, Generator.width};
+    static constexpr Column UsbDense2{GeneratorDense2.x - DenseGap - Usb.width, Usb.width};
     static constexpr Column clock(bool textBattery) { return textBattery ? ClockBesideText : ClockBesideIcon; }
     static constexpr int clockY(bool textBattery) { return textBattery ? ClockYText : ClockYIcon; }
+    // The wireless glyph's column: 2 px before the profile glyph when the clock slot runs, 2 px before
+    // the battery otherwise; a text battery moves the whole thing left with the Dense2 chain.
+    static constexpr Column wifi(bool textBattery, bool clockSlot) {
+        if (!textBattery) return clockSlot ? WifiIconClockOn : WifiIconClockOff;
+        return clockSlot ? WifiTextClockOn : WifiTextClockOff;
+    }
     // The pill is clipped here rather than run into the USB icon.
     static constexpr int MaximumStatus = Usb.x - Gap - StatusX;
 
@@ -78,6 +95,17 @@ static_assert(L::OverviewDense.x == 215 && L::OverviewDense.width == 62 && L::Ov
               "The overview whole, 215..276, 2 px before the glyph");
 static_assert(L::GeneratorDense.x == 205 && L::UsbDense.x == 195 && L::UsbDense.x - L::DenseGap == L::Fps.right(),
               "USB 195..203, GEN 205..213, 1 px from the counter and each other");
+static_assert(L::WifiIconClockOff.x == 292 && L::WifiIconClockOn.x == 285 &&
+              L::WifiIconClockOff.right() + L::ClockGap == L::BatteryIcon.x &&
+              L::WifiIconClockOn.right() + L::ClockGap == L::ClockBesideIcon.x,
+              "Wireless 292..300 or 285..293, 2 px before the icon battery or the glyph");
+static_assert(L::WifiTextClockOff.x == 275 && L::WifiTextClockOn.x == 268 &&
+              L::WifiTextClockOff.right() + L::ClockGap == L::BatteryText.x &&
+              L::WifiTextClockOn.right() + L::ClockGap == L::ClockBesideText.x,
+              "Wireless 275..283 or 268..276, 2 px before the text battery or the glyph");
+static_assert(L::OverviewDense2.x == 205 && L::GeneratorDense2.x == 195 && L::UsbDense2.x == 185 &&
+              L::UsbDense2.right() == L::Fps.right(),
+              "Text-battery chain 205/195/185, USB yielding the counter's right end");
 static_assert(L::StatusX + L::MaximumStatus <= L::Fps.right(), "The widest pill ends before the counter's right edge");
 static_assert(L::ClockYIcon >= 0 && L::ClockYText >= 0 && L::ClockYIcon + L::ClockHeight <= L::Height &&
               L::ClockYText + L::ClockHeight <= L::Height, "The glyph inside the bar");

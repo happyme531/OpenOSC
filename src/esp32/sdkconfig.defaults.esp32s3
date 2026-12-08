@@ -1,0 +1,4 @@
+# ESP32-S3 SuperMini. The application runs on one core like the ESP32-C3 build.
+# The SWD probe times its clock with the cycle counter of the core it runs on.
+CONFIG_FREERTOS_UNICORE=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y

@@ -3,6 +3,7 @@
 #include "openosc/measurement/dmm/hold.hpp"
 #include "openosc/measurement/dmm/log_settings.hpp"
 #include "openosc/measurement/dmm/temperature.hpp"
+#include "openosc/measurement/dmm/voltage_warning.hpp"
 #include <cstdint>
 #include "openosc/acquisition/analysis.hpp"
 #include "openosc/acquisition/readouts.hpp"
@@ -57,7 +58,11 @@ struct ScopePreferences {
 struct MeterPreferences {
     // display: 0 primary, 1 statistics (MIN/MAX/AVG always shown), 2 trend, 3 analog dial (appended: 0..2 keep their meaning).
     static constexpr uint32_t Displays = 4, Faces = 3, Palettes = 3, AnalogDisplay = 3;
-    uint32_t display = 0, statistics = 1, automatic = 1, range = 0, bar = 1; // bar: the 0-25 bar graph.
+    uint32_t display = 0, statistics = 1, automatic = 1, range = 0;
+    uint8_t bar = 1; // The 0-25 bar graph.
+    // Measurement > Diode tones (GitHub #49, dmm::DiodeTones): off by default; boards without the
+    // capability always keep it off. In the word `bar` had to itself, so Preferences does not grow.
+    bool diodeTones = false;
     // The Statistics display is offered only with the `statistics` setting off: with it on, Primary
     // already shows MIN/MAX/AVG.
     static constexpr uint32_t StatisticsDisplay = 1;
@@ -93,6 +98,14 @@ struct MeterPreferences {
     // the mode and its parameters are kept: a cycle or a snapshot never outlives a restart.
     dmm::HoldSettings hold;
     dmm::TemperatureSettings temperature;
+    // Measurement > Voltage warning (GitHub #327): the sign over a dangerous voltage, and the reading's
+    // colour while it shows: a named colour (ColorCatalog), or ColorValue::Inherit for the reading's own,
+    // the default (a colour alone says nothing under a custom look: the sign is the warning).
+    // Four bytes, in what was the tail padding of Preferences: its size stays.
+    static constexpr uint8_t DefaultWarningColor = ColorValue::Inherit;
+    dmm::VoltageWarning voltageWarning;
+    uint8_t voltageWarningColor = DefaultWarningColor;
+    static constexpr bool warningColorValid(uint8_t color) { return color < ColorCatalog::Swatches || color == ColorValue::Inherit; }
     bool analog() const { return display == AnalogDisplay; } // Which of the two orders shows.
     bool hybrid() const { return preset == HybridPreset; }
     // The look the DMM shows: Hybrid's constant, or the Custom look.
@@ -114,7 +127,8 @@ struct MeterPreferences {
     bool valid() const {
         return display < Displays && statistics <= 1 && bar <= 1 && automatic <= 1 && range < 8 && face < Faces && palette < Palettes && preset < Presets &&
                rangeFunction <= MeterFunctionCount && trendSpan < TrendSpans && appearance.valid() && digitalArrangement.valid() && analogArrangement.valid() &&
-               hold.valid() && temperature.valid() && log.valid();
+               hold.valid() && temperature.valid() && log.valid() && voltageWarning.valid() && warningColorValid(voltageWarningColor) &&
+               (board::Current::Features.diodeTones || !diodeTones);
     }
 };
 } // namespace openosc

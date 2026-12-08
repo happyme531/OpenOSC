@@ -21,7 +21,7 @@ node relay.mjs token        # Run once per device and once per user.
 cp config.example.json /etc/openosc-relay/config.json
 ```
 
-`node relay.mjs token` prints a random token and its SHA-256. Each device and each user needs its own token. Use a 32–127 character base64url token for the Wireless Module. Give each user token to one person or one AI client. The [Wireless Module setup](../../src/esp32c3/README.md#internet-access-through-a-relay) shows where to enter the device token and WSS URL.
+`node relay.mjs token` prints a random token and its SHA-256. Each device and each user needs its own token. Use a 32–127 character base64url token for the Wireless Module. Give each user token to one person or one AI client. The [Wireless Module setup](../../src/esp32/README.md#internet-access-through-a-relay) shows where to enter the device token and WSS URL.
 
 In the configuration, each device and user takes either `tokenSha256`, the hash printed by `token`, or `tokenEnv`, the name of an environment variable that holds the token itself. The relay keeps only hashes in memory and never logs tokens.
 
@@ -139,7 +139,7 @@ Errors come back as `{"error": {"code", "message"}}`. For example, `409 device_b
 | `measurements` | read | `channel` 1–2, `basis` `screen` or `record` | `WAV:SOUR`, `WAV:SNAP`, `WAV:MEAS?` |
 | `dmm_reading` | read | | `DMM:FUNC?`, `DMM:READ?` |
 | `waveform` | read | `buckets` 100–1024 | `WAV:VIEW?` |
-| `waveform_frame` | read | `points` 100–20000, `mode` `stride` or `peak`, `timeout_s` 2–210 | `WAV:POIN:MODE`, `WAV:POIN`, `WAV:FRAM?` |
+| `waveform_frame` | read | `points` 100–20000, `mode` `stride` or `peak`, `timeout_s` 2–260 | `WAV:POIN:MODE`, `WAV:POIN`, `WAV:FRAM?` |
 | `screenshot` | read | | `DISP:DATA?` |
 | `acquisition` | control | `action`: `run`, `stop`, `single`, `force_trigger`, `autoscale` | `RUN`, `STOP`, `SING`, `TFOR`, `AUT` |
 | `set_timebase` | control | `seconds_per_div` | `TIM:SCAL` |

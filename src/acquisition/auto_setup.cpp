@@ -2,17 +2,20 @@
 #include <algorithm>
 
 namespace openosc::scope {
-void AutoSetup::begin(const ScopeRequest &request,unsigned channel,uint32_t now,uint8_t verticalDivisions) {
+void AutoSetup::begin(const ScopeRequest &request,unsigned channel,uint32_t now,uint8_t verticalDivisions,bool keepOffset) {
     original_=trial_=request;
     verticalDivisions_ = std::max<uint8_t>(2, verticalDivisions);
+    keepOffset_ = keepOffset;
+    minimumRange_[0] = minimumRange_[1] = 0;
     // The source: the trigger's own channel while it is enabled (the one the user triggers on, whatever
     // channel the keys select now), else the selected one, else the enabled one.
     const unsigned source=unsigned(request.trigger.channel);
     channel_=source<2 && request.frontend.enabled[source] ? source
            : channel<2 && request.frontend.enabled[channel] ? channel : request.frontend.enabled[0] ? 0 : 1;
     trial_.trigger.mode=TriggerMode::Auto;
-    trial_.trigger.type=TriggerType::Edge; // AUTO finds an edge trigger, whatever qualified one was set.
-    trial_.trigger.channel=Channel(channel_); trial_.trigger.edge=Edge::Rising; trial_.trigger.level=0;
+    if (trial_.trigger.qualified()) trial_.trigger.edge=Edge::Rising; // Use the default slope when switching to edge triggering.
+    trial_.trigger.type=TriggerType::Edge;
+    trial_.trigger.channel=Channel(channel_); trial_.trigger.level=0;
     // Start independently of a previous20s/div or10ns/div window.
     // Trials keep the record budget: DataAccess captures them into its own trial area at a fixed
     // depth, so the record on show (and a HOLD to return to) stays untouched.
@@ -20,7 +23,7 @@ void AutoSetup::begin(const ScopeRequest &request,unsigned channel,uint32_t now,
     trial_.rollAuto=false;
     for (unsigned c=0;c<2;++c) if (trial_.frontend.enabled[c]) {
         trial_.frontend.range[c]=VoltageRanges::Count-1;
-        trial_.frontend.position[c]=80;
+        if (!keepOffset_) trial_.frontend.position[c]=80;
     }
     state_=State::Searching; attempts_=0; hasSequence_=timing_=verified_=provisional_=counterRejected_=false;
     counterWait_=CounterWait::None;

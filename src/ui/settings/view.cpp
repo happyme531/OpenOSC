@@ -6,9 +6,20 @@
 
 namespace openosc::ui {
 lv_obj_t *SettingsView::text(const char *value, int x, int y, int width, unsigned size) {
+    return text(value, x, y, width, Elements::font(size), int(size) + 5);
+}
+lv_obj_t *SettingsView::text(const char *value, int x, int y, int width, const lv_font_t *font, int height) {
     auto *label = content_ ? content_->text(parent_,value,x,y) : Elements::label(parent_, value, x, y);
-    lv_obj_set_size(label, width, size + 5);
-    lv_obj_set_style_text_font(label, Elements::font(size), 0);
+    lv_obj_set_size(label, width, height);
+    lv_obj_set_style_text_font(label, font, 0);
+    return label;
+}
+lv_obj_t *SettingsView::fitted(const TextCandidates &candidates, int x, int y, int width, int height, const char *component) {
+    auto *label = text(candidates.text[0], x, y, width, Elements::font(12), height);
+    const auto policy = TextPolicy::faces(Elements::font(12), Elements::font(11));
+    const auto choice = TextFit::choose(candidates, policy, width, height);
+    TextDiagnostics::report(component, candidates, policy, choice, width, height);
+    TextFit::apply(label, choice);
     return label;
 }
 void SettingsView::breadcrumb(const SettingsMenu &menu) {

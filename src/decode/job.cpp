@@ -199,18 +199,22 @@ unsigned DecodeJob::scanBlock(const scope::FrameView &frame, uint32_t n) {
     }
     return k;
 }
-bool DecodeJob::searchBaud(scope::FrameLease &lease) {
-    if (!settings_.enabled || !Protocols::uartFraming(settings_.protocol) || lease_.valid() || !lease.valid()) return false;
+bool DecodeJob::searchBaud(scope::FrameLease &lease, DecodeStatus *why) {
+    const auto refuse = [why](DecodeStatus status) { if (why) *why = status; return false; };
+    if (!settings_.enabled || !Protocols::uartFraming(settings_.protocol) || lease_.valid() || !lease.valid())
+        return refuse(DecodeStatus::Unsupported);
     const auto &m = lease.view().metadata();
     const unsigned channel = settings_.channel;
-    if (sourceStatus(m) != DecodeStatus::Decoding || !m.samplesPerSecond.valid()) return false;
+    if (const auto status = sourceStatus(m); status != DecodeStatus::Decoding) return refuse(status);
+    if (!m.samplesPerSecond.valid()) return refuse(DecodeStatus::Unsupported);
     const bool automatic = settings_.hysteresis == Hysteresis::Auto; // Auto: the swing first, as a decode.
     searchDifference_ = settings_.difference();
     searchHysteresisMv_ = automatic ? 0 : settings_.hysteresisMv;
-    if (searchDifference_) { if (!DifferenceScale::of(m, difference_)) return false; }
+    if (searchDifference_) { if (!DifferenceScale::of(m, difference_)) return refuse(DecodeStatus::NoScale); }
     else {
         searchCodes_ = ThresholdCodes::of(m.channels[channel], settings_.threshold(channel), searchHysteresisMv_);
-        if (searchCodes_.status != ThresholdCodes::Status::Ok) return false;
+        if (searchCodes_.status != ThresholdCodes::Status::Ok)
+            return refuse(searchCodes_.status == ThresholdCodes::Status::NoScale ? DecodeStatus::NoScale : DecodeStatus::OutOfRange);
     }
     decoded_.release();
     measuring_ = automatic;
@@ -246,7 +250,11 @@ bool DecodeJob::stepSearch(const Budget &budget) {
             uint32_t h = 0;
             searchCodes_ = ThresholdCodes::automatic(m.channels[channel], threshold, ranges_[0].lowest(), ranges_[0].highest(), percent,
                                                      Protocols::autoHysteresisFloorMv(settings_.protocol, threshold), h);
-            if (searchCodes_.status != ThresholdCodes::Status::Ok) { finishSearch(BaudSearch::State::Done); return false; }
+            if (searchCodes_.status != ThresholdCodes::Status::Ok) {
+                search_.miss = BaudSearch::Miss::Threshold;
+                finishSearch(BaudSearch::State::Done);
+                return false;
+            }
         }
         beginSearchStream();
         measuring_ = false; position_ = 0;
@@ -262,18 +270,27 @@ bool DecodeJob::stepSearch(const Budget &budget) {
     }
     if (task_ == Task::Estimate) { // A candidate bit time, then every transition again at it, half and a third.
         const uint64_t q16 = estimator_->pointsQ16();
+        const bool undersampled = !q16 && estimator_->undersampled(); // Before the validator takes its place.
         protocols::CharacterFormat format;
         format.dataBits = settings_.uart.dataBits; format.parity = protocols::Parity(settings_.uart.parity);
         format.stopHalfBits = settings_.uart.stopHalfBits; format.msbFirst = settings_.uart.msbFirst;
         validator_ = &machine_.validator(); // In place of the estimator: its candidate is kept in q16.
         estimator_ = nullptr;
-        if (!q16 || !validator_->begin(q16, format, settings_.uartInverted(), m.samplesPerSecond)) { finishSearch(BaudSearch::State::Done); return false; }
+        if (!q16 || !validator_->begin(q16, format, settings_.uartInverted(), m.samplesPerSecond)) {
+            // No candidate: bits under 2 points, else too few consistent edges. A candidate is at least
+            // 2 points, so begin refuses it only for a format it cannot check.
+            using Miss = BaudSearch::Miss;
+            search_.miss = q16 ? Miss::NoCleanRate : undersampled ? Miss::BitsTooShort : Miss::FewEdges;
+            finishSearch(BaudSearch::State::Done);
+            return false;
+        }
         beginSearchStream();
         task_ = Task::Validate; position_ = 0;
         return true;
     }
     validator_->finish(m.samples);
     search_.hint = validator_->result();
+    if (!search_.hint.confirmed) search_.miss = search_.hint.passing > 1 ? BaudSearch::Miss::TwoRates : BaudSearch::Miss::NoCleanRate;
     finishSearch(BaudSearch::State::Done);
     return false;
 }

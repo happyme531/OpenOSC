@@ -7,6 +7,7 @@
 namespace openosc {
 void ApplicationController::serviceInstruments(uint32_t now) {
     serviceMeterRange();        // A panel, the settings or Remote took AUTO/RANGE: its stroke closed now.
+    if constexpr (board::Current::Features.diodeTones) serviceDiodeTones(now);
     followGeneratorOutput(now); // Startup output: a user's ON/OFF once confirmed.
     { // A stop the generator made by itself (DAC underrun, above the clock's DAC limit): one toast each.
         const auto generator = data_.generator().snapshot();
@@ -71,6 +72,7 @@ void ApplicationController::serviceInstruments(uint32_t now) {
         // The confirmed range into prefs; not after a failed command (the saved choice stays).
         if (data_.dmmCommandStatus() == DataStatus::Ok && MeterRangeMemory::mirror(prefs_.meter, function, result)) changed(now);
     }
+    serviceMeterFunctionPopup(now); // GitHub #395: the F1-F4 function pop-up, once the DMM reports it.
     if (recordWatched_ && !data_.scopeRecording()) {
         const auto status = data_.scopeRecordStatus();
         if (visible) {

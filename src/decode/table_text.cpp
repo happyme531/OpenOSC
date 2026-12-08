@@ -1,11 +1,16 @@
 #include "openosc/decode/table_text.hpp"
 #include "openosc/decode/protocols/can_fd_view.hpp"
 #include "openosc/decode/protocols/dmx.hpp"
+#include "openosc/decode/protocols/mavlink.hpp"
 #include "openosc/decode/protocols/onewire.hpp"
 #include "openosc/decode/protocols/modbus.hpp"
+#include "openosc/decode/protocols/sbus.hpp"
+#include "openosc/decode/protocols/crsf.hpp"
+#include "openosc/decode/protocols/dshot.hpp"
 #include "openosc/decode/protocols/ws2812.hpp"
 #include "openosc/decode/protocols/ir.hpp"
 #include "openosc/decode/protocols/mdio.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -105,6 +110,20 @@ void elements(const ResultSet &set, const DecodeEvent &e, Writer &w) {
 // An ISO CAN FD frame's mark before its data: FD (no BRS) / FB (BRS), 'e' when ESI is recessive.
 const char *fdMark(const CanFdView &v) { return v.brs ? (v.esi ? "FBe" : "FB") : (v.esi ? "FDe" : "FD"); }
 void canId(const CanFdView &v, char *id, unsigned idSize) { std::snprintf(id, idSize, v.extended ? "%08X" : "%03X", unsigned(v.id)); }
+// An Extended DShot Telemetry reply's label: the type and its value. Voltage is in 0.25 V steps and the
+// nano printf has no %f, so it is shown as whole.hundredths. The caller has already checked extended().
+void dshotEdtLabel(const DecodeEvent &e, char *out, unsigned cap) {
+    const unsigned val = DshotDecoder::edtValue(e);
+    switch (DshotDecoder::edtType(e)) {
+    case DshotDecoder::EdtTemperature: std::snprintf(out, cap, "%u C", val); return;
+    case DshotDecoder::EdtVoltage: { const unsigned q = val * 25u; std::snprintf(out, cap, "%u.%02u V", q / 100u, q % 100u); return; }
+    case DshotDecoder::EdtCurrent: std::snprintf(out, cap, "%u A", val); return;
+    case DshotDecoder::EdtDebug1: std::snprintf(out, cap, "dbg1 %02X", val); return;
+    case DshotDecoder::EdtDebug2: std::snprintf(out, cap, "dbg2 %02X", val); return;
+    case DshotDecoder::EdtStress: std::snprintf(out, cap, "stress %u", val); return;
+    default: std::snprintf(out, cap, "status %02X", val); return; // EdtStatus (0xE).
+    }
+}
 // ID and DATA of event `index`, by its protocol and kind. CAN frames are read through CanFdView (the one
 // reader of Classical and FD frames the table, Detail and the CSV share); one it refuses shows "bad".
 void describe(const ResultSet &set, unsigned index, char *id, unsigned idSize, char *data, unsigned dataWidth) {
@@ -114,15 +133,79 @@ void describe(const ResultSet &set, unsigned index, char *id, unsigned idSize, c
     if (e.flags & DecodeEvent::Continued) w.add("+");
     switch (e.kind) {
     case UartBreak: case DmxBreak: w.add("BREAK"); return;
-    case UartFragment: case I2cFragment: case LinFragment: case CanFragment: case DmxFragment: case OneWireFragment: case ModbusFragment: case Ws2812Fragment: case IrFragment: case MdioFragment:
+    case UartFragment: case I2cFragment: case LinFragment: case CanFragment: case DmxFragment: case OneWireFragment: case ModbusFragment: case Ws2812Fragment: case IrFragment: case MdioFragment: case MavlinkFragment: case SbusFragment: case CrsfFragment: case DshotFragment:
         w.add("fragment");
         return;
     case OneWireTransaction: // The ROM command, then the bytes after it.
         if (OneWireDecoder::hasCommand(e)) std::snprintf(id, idSize, "%02X", OneWireDecoder::command(e));
         break;
     case ModbusFrame: std::snprintf(id, idSize, "%02X", ModbusDecoder::address(e)); break; // The address, then the PDU.
+    case MavlinkFrame: { // The message name (or its ID), then the payload bytes.
+        const uint32_t msg = MavlinkDecoder::messageId(e);
+        std::snprintf(id, idSize, "%lu", static_cast<unsigned long>(msg));
+        const char *name = MavlinkDecoder::messageName(msg);
+        if (name) w.add(payload(e) ? "%s " : "%s", name);
+        else if (payload(e)) w.add("msg%lu ", static_cast<unsigned long>(msg));
+        break;
+    }
+    case SbusFrame: { // The first four channels in decimal, then failsafe / frame-lost markers.
+        for (unsigned c = 0; c < 4 && c < e.count; ++c) w.add(c ? " %u" : "%u", element(set, e, c));
+        if (SbusDecoder::failsafe(e)) w.add(" FS");
+        else if (SbusDecoder::frameLost(e)) w.add(" LOST");
+        return;
+    }
+    case CrsfFrame: { // The type name (or number), then the payload; RC channels decode to channel values.
+        const unsigned t = CrsfDecoder::type(e);
+        std::snprintf(id, idSize, "%02X", t);
+        const char *name = CrsfDecoder::typeName(t);
+        if (t == CrsfDecoder::TypeRcChannels && e.count >= 22) {
+            uint8_t raw[22];
+            for (unsigned i = 0; i < 22; ++i) raw[i] = uint8_t(element(set, e, i));
+            uint16_t ch[16];
+            SbusDecoder::unpack(raw, ch);
+            if (name) w.add("%s ", name);
+            for (unsigned c = 0; c < 4; ++c) w.add(c ? " %u" : "%u", ch[c]);
+            return;
+        }
+        if (name) w.add(payload(e) ? "%s " : "%s", name);
+        else if (payload(e)) w.add("t%02X ", t);
+        break;
+    }
+    case DshotFrame: { // The throttle (disarm/command/percent) and a telemetry-request marker.
+        const unsigned thr = DshotDecoder::throttle(e);
+        std::snprintf(id, idSize, "%u", thr);
+        if (thr == 0) w.add("disarm");
+        else if (thr < 48) w.add("cmd %u", thr);
+        else w.add("%u (%u%%)", thr, (thr - 48) * 100u / 1999u);
+        if (DshotDecoder::telemetry(e)) w.add(" TLM");
+        return;
+    }
+    case DshotTelemetry: { // The decoded eRPM, an EDT quantity, or a stopped / undecodable reply.
+        if (e.flags & CheckFailed) { w.add("bad reply"); return; }
+        if (DshotDecoder::stopped(e)) { std::snprintf(id, idSize, "0"); w.add("stopped"); return; }
+        if (DshotDecoder::extended(e)) { // Extended DShot Telemetry: temperature / voltage / current / ...
+            char lbl[20];
+            dshotEdtLabel(e, lbl, sizeof lbl);
+            if (DshotDecoder::edtType(e) == DshotDecoder::EdtVoltage) {
+                const unsigned q = DshotDecoder::edtValue(e) * 25u;
+                std::snprintf(id, idSize, "%u.%02u", q / 100u, q % 100u);
+            } else std::snprintf(id, idSize, "%u", DshotDecoder::edtValue(e));
+            w.add("%s", lbl);
+            return;
+        }
+        const uint32_t p = DshotDecoder::periodMicros(e);
+        const unsigned long erpm = p ? 60000000UL / p : 0;
+        std::snprintf(id, idSize, "%lu", erpm);
+        w.add("%lu eRPM  %lu us", erpm, static_cast<unsigned long>(p));
+        return;
+    }
     case Ws2812Pixel: std::snprintf(id, idSize, "%u", Ws2812Decoder::led(e)); break; // The LED number, then green, red, blue.
     case IrNecRepeat: w.add("repeat"); return;
+    case IrRc5Frame: std::snprintf(id, idSize, "%02X", IrDecoder::address(e)); break; // Address, command.
+    case IrRc6Frame: // Mode 0: the address, then address and command. Another mode: the mode, then its data.
+        if (IrDecoder::rc6Mode(e)) w.add("M%u ", IrDecoder::rc6Mode(e));
+        else std::snprintf(id, idSize, "%02X", IrDecoder::address(e));
+        break;
     case IrNecFrame:
         if (IrDecoder::bits(e) >= 8) std::snprintf(id, idSize, "%0*X", int(IrDecoder::addressBits(e) / 4), IrDecoder::address(e));
         break;
@@ -166,9 +249,20 @@ const char *kindName(uint8_t kind) {
     case Ws2812Fragment: return "WS2812 fragment";
     case IrNecFrame: return "IR NEC frame";
     case IrNecRepeat: return "IR NEC repeat";
+    case IrRc5Frame: return "IR RC-5 frame";
+    case IrRc6Frame: return "IR RC-6 frame";
     case IrFragment: return "IR fragment";
     case MdioFrame: return "MDIO frame";
     case MdioFragment: return "MDIO fragment";
+    case MavlinkFrame: return "MAVLink frame";
+    case MavlinkFragment: return "MAVLink fragment";
+    case SbusFrame: return "SBUS frame";
+    case SbusFragment: return "SBUS fragment";
+    case CrsfFrame: return "CRSF frame";
+    case CrsfFragment: return "CRSF fragment";
+    case DshotFrame: return "DShot frame";
+    case DshotFragment: return "DShot fragment";
+    case DshotTelemetry: return "DShot telemetry";
     default: return "event";
     }
 }
@@ -338,6 +432,15 @@ void protocolLine(const ResultSet &set, unsigned index, const Settings &s, unsig
         case 10:
             if (e.kind == IrFragment) { w.add((e.flags & DecodeEvent::Cut) ? "before the first leader" : "bursts between frames"); return; }
             if (e.kind == IrNecRepeat) { w.add("NEC repeat  IR CH%u", set.channel + 1u); return; }
+            if (e.kind == IrRc5Frame) {
+                w.add("RC-5 addr %02X cmd %02X  IR CH%u", IrDecoder::address(e), IrDecoder::command(e), set.channel + 1u);
+                return;
+            }
+            if (e.kind == IrRc6Frame) {
+                if (IrDecoder::rc6Mode(e)) w.add("RC-6 mode %u, %u bits  IR CH%u", IrDecoder::rc6Mode(e), IrDecoder::rc6Bits(e), set.channel + 1u);
+                else w.add("RC-6 addr %02X cmd %02X  IR CH%u", IrDecoder::address(e), IrDecoder::command(e), set.channel + 1u);
+                return;
+            }
             if (IrDecoder::bits(e) < 24) { w.add("NEC %u of 32 bits  IR CH%u", IrDecoder::bits(e), set.channel + 1u); return; }
             w.add("NEC addr %0*X cmd %02X  IR CH%u", int(IrDecoder::addressBits(e) / 4), IrDecoder::address(e),
                   IrDecoder::command(e), set.channel + 1u);
@@ -351,6 +454,62 @@ void protocolLine(const ResultSet &set, unsigned index, const Settings &s, unsig
             const char direction = MdioDecoder::direction(e);
             w.add("PHY %02X reg %02X %s  MDC CH%u", MdioDecoder::phy(e), MdioDecoder::reg(e),
                   direction == 'R' ? "read" : direction == 'W' ? "write" : "op?", set.channel + 1u);
+            return;
+        }
+        case 12: {
+            if (e.kind == MavlinkFragment) { w.add("before the first frame start"); return; }
+            const uint32_t msg = MavlinkDecoder::messageId(e);
+            w.add("v%u sys %u comp %u seq %u", MavlinkDecoder::v2(e) ? 2u : 1u, MavlinkDecoder::sysId(e),
+                  MavlinkDecoder::compId(e), MavlinkDecoder::sequence(e));
+            if (const char *name = MavlinkDecoder::messageName(msg)) w.add(" %s", name);
+            else w.add(" msg %lu", static_cast<unsigned long>(msg));
+            return;
+        }
+        case 13: {
+            if (e.kind == SbusFragment) { w.add("before the first start byte"); return; }
+            for (unsigned c = 0; c < 8 && c < e.count; ++c) w.add(c ? " %u" : "%u", element(set, e, c));
+            if (SbusDecoder::failsafe(e)) w.add(" FAILSAFE");
+            else if (SbusDecoder::frameLost(e)) w.add(" FRAME LOST");
+            return;
+        }
+        case 14: {
+            if (e.kind == CrsfFragment) { w.add("before the first address byte"); return; }
+            const unsigned t = CrsfDecoder::type(e);
+            if (const char *an = CrsfDecoder::addressName(CrsfDecoder::address(e))) w.add("%s", an);
+            else w.add("addr %02X", CrsfDecoder::address(e));
+            if (const char *tn = CrsfDecoder::typeName(t)) w.add(" %s", tn);
+            else w.add(" type %02X", t);
+            if (t == CrsfDecoder::TypeRcChannels && e.count >= 22) {
+                uint8_t raw[22];
+                for (unsigned i = 0; i < 22; ++i) raw[i] = uint8_t(element(set, e, i));
+                uint16_t ch[16];
+                SbusDecoder::unpack(raw, ch);
+                w.add("  1:%u 2:%u 3:%u 4:%u", ch[0], ch[1], ch[2], ch[3]);
+            }
+            return;
+        }
+        case 15: {
+            if (e.kind == DshotFragment) { w.add("incomplete frame (fewer than 16 bits)"); return; }
+            if (e.kind == DshotTelemetry) { // Bidirectional reply: eRPM, an EDT quantity, or undecodable.
+                if (e.flags & CheckFailed) { w.add("reply not decoded  SIG CH%u", set.channel + 1u); return; }
+                if (DshotDecoder::stopped(e)) { w.add("motor stopped  SIG CH%u", set.channel + 1u); return; }
+                if (DshotDecoder::extended(e)) {
+                    char lbl[20];
+                    dshotEdtLabel(e, lbl, sizeof lbl);
+                    w.add("EDT %s  SIG CH%u", lbl, set.channel + 1u);
+                    return;
+                }
+                const uint32_t p = DshotDecoder::periodMicros(e);
+                w.add("eRPM %lu  period %lu us  SIG CH%u", p ? 60000000UL / p : 0UL,
+                      static_cast<unsigned long>(p), set.channel + 1u);
+                return;
+            }
+            const unsigned thr = DshotDecoder::throttle(e); // A command frame: the throttle (or disarm/command).
+            if (thr == 0) w.add("disarm");
+            else if (thr < 48) w.add("cmd %u", thr);
+            else w.add("throttle %u (%u%%)", thr, (thr - 48) * 100u / 1999u);
+            if (DshotDecoder::telemetry(e)) w.add(" TLM req");
+            w.add("  SIG CH%u", set.channel + 1u);
             return;
         }
         default: return;
@@ -396,6 +555,12 @@ void protocolLine(const ResultSet &set, unsigned index, const Settings &s, unsig
         else w.add("DIN CH%u", set.channel + 1u);
         return;
     case 10:
+        if (e.kind == IrRc5Frame) {
+            w.add("toggle %u  S2 %u%s", IrDecoder::rc5Toggle(e), IrDecoder::rc5Extended(e) ? 0u : 1u,
+                  IrDecoder::rc5Extended(e) ? " (extended)" : "");
+            return;
+        }
+        if (e.kind == IrRc6Frame) { w.add("toggle %u  mode %u", IrDecoder::rc6Toggle(e), IrDecoder::rc6Mode(e)); return; }
         if (e.kind != IrNecFrame || e.count < 2) return;
         w.add("addr %s", (e.flags & Note) ? "16 bit" : "8 bit + inverse");
         if (e.count == 4) w.add("  cmd %s", (e.flags & CheckFailed) ? "inverse BAD" : "+ inverse ok");
@@ -410,6 +575,32 @@ void protocolLine(const ResultSet &set, unsigned index, const Settings &s, unsig
         w.add("chk rx %02X calc %02X %s%s", unsigned(e.aux & 0xFF), unsigned(e.aux >> 8 & 0xFF),
               (e.aux >> 16 & 1) ? "enhanced" : "classic", (e.aux >> 17 & 1) ? " len table" : " len ?");
         return;
+    case 12:
+        if (e.kind == MavlinkFragment) return;
+        if (MavlinkDecoder::crcChecked(e)) w.add("CRC %s", (e.flags & CheckFailed) ? "bad" : "ok");
+        else w.add("CRC not checked");
+        if (MavlinkDecoder::isSigned(e)) w.add(" signed");
+        if (MavlinkDecoder::incompatUnknown(e)) w.add(" incompat!");
+        w.add("  %lu bd 8N1 RX CH%u", static_cast<unsigned long>(s.uart.baud), set.channel + 1u);
+        return;
+    case 13:
+        if (e.kind == SbusFragment) return;
+        w.add("ch17 %u ch18 %u  100000 8E2 %s RX CH%u", SbusDecoder::ch17(e), SbusDecoder::ch18(e),
+              s.uart.inverted ? "norm" : "inv", set.channel + 1u);
+        return;
+    case 14:
+        if (e.kind == CrsfFragment) return;
+        w.add("CRC %s  420000 8N1%s RX CH%u", (e.flags & CheckFailed) ? "bad" : (e.flags & NotChecked) ? "n/c" : "ok",
+              s.uart.inverted ? " inv" : "", set.channel + 1u);
+        return;
+    case 15: { // Second DShot line: a command frame's CRC verdict and detected bit rate.
+        if (e.kind != DshotFrame) return;
+        char r[24] = "?";
+        if (set.samplesPerSecond.valid() && DshotDecoder::period(e))
+            TableText::quantity(set.samplesPerSecond.value() / double(DshotDecoder::period(e)), "bit/s", r, sizeof r);
+        w.add("CRC %s  %s%s", (e.flags & CheckFailed) ? "bad" : "ok", r, s.uart.inverted ? "  bidir" : "");
+        return;
+    }
     default: return;
     }
 }
@@ -464,9 +655,9 @@ void TableText::header(const ResultSet *set, const Unit &unit, Line &out) {
 const char *TableText::code(const DecodeEvent &e) {
     const unsigned protocol = protocolOf(e.kind);
     if (e.flags & StuffError) return "STF";
-    if (e.flags & CheckFailed) return protocol == 5 || e.kind == OneWireTransaction || e.kind == ModbusFrame ? "CRC" : protocol == 6 ? "LEN" : "CHK";
+    if (e.flags & CheckFailed) return protocol == 5 || e.kind == OneWireTransaction || e.kind == ModbusFrame || e.kind == MavlinkFrame || e.kind == CrsfFrame || e.kind == DshotFrame || e.kind == DshotTelemetry ? "CRC" : protocol == 6 ? "LEN" : "CHK";
     if (e.flags & ParityError) return "PE";
-    if (e.flags & Framing) return protocol == 1 || protocol == 4 || protocol == 6 || e.kind == ModbusFrame ? "FE" : "FRM";
+    if (e.flags & Framing) return protocol == 1 || protocol == 4 || protocol == 6 || protocol == 12 || protocol == 13 || protocol == 14 || e.kind == ModbusFrame ? "FE" : "FRM";
     if (e.flags & SyncError) return protocol == 6 || protocol == 7 || protocol == 8 || protocol == 9 || protocol == 10 ? "TIM" : "SYN";
     if (e.flags & NoAck) return protocol == 5 ? "ACK" : "NAK";
     if (e.kind == UartBreak || e.kind == DmxBreak) return "BRK";
@@ -478,6 +669,8 @@ const char *TableText::code(const DecodeEvent &e) {
     if (e.flags & FsLow) return "Fs?";
     if (e.flags & DecodeEvent::Continued) return "CONT";
     if (e.kind == ModbusFrame && (e.flags & Note)) return "EXC"; // An exception response: no error of the line.
+    if (e.kind == SbusFrame && (e.flags & Note)) return "FS";    // Failsafe: not an error of the line.
+    if (e.kind == MavlinkFrame && (e.flags & Note)) return "INC"; // An unsupported incompatibility flag.
     return "ok";
 }
 const char *TableText::code(const ResultSet &set, unsigned index) {
@@ -490,9 +683,26 @@ const char *TableText::code(const ResultSet &set, unsigned index) {
 bool TableText::error(const DecodeEvent &e) {
     return (e.flags & (ErrorFlags | Truncated | DecodeEvent::Cut)) || e.kind == UartBreak || e.kind == DmxBreak;
 }
-void TableText::label(const ResultSet &set, unsigned index, char *out, unsigned capacity) {
+void TableText::value(const ResultSet &set, unsigned index, unsigned k, char *out, unsigned capacity) {
+    const auto &e = set.event(index);
+    if (!payload(e) || k >= e.count) { if (capacity) out[0] = 0; return; }
+    std::snprintf(out, capacity, "%0*X", int(digits(e)), element(set, e, k));
+}
+void TableText::label(const ResultSet &set, unsigned index, char *out, unsigned capacity, unsigned columns) {
+    if (!capacity) return;
     const auto &e = set.event(index);
     if (error(e)) { std::snprintf(out, capacity, "%s", code(set, index)); return; }
+    if (e.kind == UartData && payload(e)) { // Whole values only: the ones left out are said by '~'.
+        Writer w(out, std::min(columns, capacity - 1));
+        if (e.flags & DecodeEvent::Continued) w.add("+");
+        const unsigned d = digits(e);
+        for (unsigned k = 0; k < e.count; ++k) {
+            const bool more = k + 1 < e.count;
+            if (w.used + (k ? 1 : 0) + d + (more ? 1 : 0) > w.width) { w.add("~"); return; }
+            w.add(k ? " %0*X" : "%0*X", int(d), element(set, e, k));
+        }
+        return;
+    }
     char id[16], data[16];
     describe(set, index, id, sizeof id, data, 7);
     const bool hasId = std::strcmp(id, "--") != 0;
@@ -503,7 +713,25 @@ void TableText::label(const ResultSet &set, unsigned index, char *out, unsigned 
     } else if (e.kind == LinFrame && hasId) std::snprintf(out, capacity, "ID%s", id);
     else if (e.kind == DmxPacket) std::snprintf(out, capacity, "SC%s %u", id, DmxDecoder::slots(set, index));
     else if (e.kind == ModbusFrame && payload(e)) std::snprintf(out, capacity, "%s F%02X", id, element(set, e, 0));
+    else if (e.kind == MavlinkFrame) {
+        const uint32_t msg = MavlinkDecoder::messageId(e);
+        if (const char *name = MavlinkDecoder::messageName(msg)) std::snprintf(out, capacity, "%s", name);
+        else std::snprintf(out, capacity, "msg%lu", static_cast<unsigned long>(msg));
+    }
+    else if (e.kind == SbusFrame) {
+        if (SbusDecoder::failsafe(e)) std::snprintf(out, capacity, "FS");
+        else if (SbusDecoder::frameLost(e)) std::snprintf(out, capacity, "LOST");
+        else if (payload(e)) std::snprintf(out, capacity, "%u", element(set, e, 0)); // Channel 1.
+        else std::snprintf(out, capacity, "SBUS");
+    }
+    else if (e.kind == CrsfFrame) {
+        const unsigned t = CrsfDecoder::type(e);
+        if (const char *name = CrsfDecoder::typeName(t)) std::snprintf(out, capacity, "%s", name);
+        else std::snprintf(out, capacity, "t%02X", t);
+    }
     else if (e.kind == IrNecFrame && e.count >= 3) std::snprintf(out, capacity, "%s:%02X", id, element(set, e, 2)); // Address:command.
+    else if (e.kind == IrRc5Frame) std::snprintf(out, capacity, "%s:%02X", id, IrDecoder::command(e));
+    else if (e.kind == IrRc6Frame && !IrDecoder::rc6Mode(e)) std::snprintf(out, capacity, "%s:%02X", id, IrDecoder::command(e));
     else if (e.kind == IrNecRepeat) std::snprintf(out, capacity, "RPT");
     else if (e.kind == MdioFrame && MdioDecoder::bits(e) == MdioDecoder::FrameBits)
         std::snprintf(out, capacity, "%s:%c%02X", id, MdioDecoder::direction(e) ? MdioDecoder::direction(e) : '?', MdioDecoder::reg(e));
@@ -511,7 +739,7 @@ void TableText::label(const ResultSet &set, unsigned index, char *out, unsigned 
     else { // The first element, or the whole data word ("fragment" fits as "fragme~": shown as "..").
         if (char *space = std::strchr(data, ' ')) *space = 0;
         std::snprintf(out, capacity, "%s", e.kind == UartFragment || e.kind == I2cFragment || e.kind == LinFragment ||
-                                               e.kind == CanFragment || e.kind == DmxFragment || e.kind == OneWireFragment || e.kind == ModbusFragment || e.kind == Ws2812Fragment || e.kind == IrFragment || e.kind == MdioFragment ? ".." : data);
+                                               e.kind == CanFragment || e.kind == DmxFragment || e.kind == OneWireFragment || e.kind == ModbusFragment || e.kind == Ws2812Fragment || e.kind == IrFragment || e.kind == MdioFragment || e.kind == MavlinkFragment || e.kind == SbusFragment || e.kind == CrsfFragment || e.kind == DshotFragment ? ".." : data);
     }
 }
 void TableText::row(const ResultSet &set, unsigned index, const Unit &unit, bool selected, Line &out) {
@@ -581,7 +809,9 @@ bool TableText::detail(const ResultSet &set, unsigned index, const Settings &s, 
     const unsigned first = 6 + own + levels; // The first data line.
     // Then every element: HEX, eight a line with their ASCII (bytes), six a line (16-bit words).
     if (!payload(e)) {
-        if (line != first) return false;
+        // DShot frames and replies carry no raw-byte payload; their values are in the lines above, so a
+        // "no data" row would be misleading rather than informative.
+        if (line != first || protocolOf(e.kind) == 15) return false;
         w.add("no data");
         return true;
     }

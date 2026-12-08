@@ -39,7 +39,40 @@ void ApplicationController::baudAction(uint32_t now) {
     if (decoder_.running()) { view_.notify(Tooltip::Unavailable, tr(TextId::MsgDetectBaudDecoderBusy), now); return; }
     scope::FrameLease held;
     if (!data_.scopeHeld() || !data_.acquireScope(held)) { view_.notify(Tooltip::Unavailable, tr(TextId::MsgDetectBaudNeedsHoldTheRecordTo), now); return; }
-    if (!decoder_.searchBaud(held)) view_.notify(Tooltip::Unavailable, tr(TextId::MsgDetectBaudCheckTheSourceAndScale), now);
+    auto why = decoding::DecodeStatus::Unsupported;
+    if (decoder_.searchBaud(held, &why)) { baudSearchWatched_ = true; return; }
+    // The source problem in the words the decoder's table uses for it, so the fix is named.
+    TextId reason = TextId::Count;
+    switch (why) {
+    case decoding::DecodeStatus::ChannelOff: reason = TextId::DecodeChannelOff; break;
+    case decoding::DecodeStatus::Coupling: reason = TextId::DecodeCoupling; break;
+    case decoding::DecodeStatus::NoScale: reason = TextId::DecodeNoScale; break;
+    case decoding::DecodeStatus::OutOfRange: reason = TextId::DecodeThresholdOutside; break;
+    default: break;
+    }
+    if (reason == TextId::Count) { view_.notify(Tooltip::Unavailable, tr(TextId::MsgDetectBaudCheckTheSourceAndScale), now); return; }
+    char text[160];
+    i18n::format<TextId::MsgDetectBaudCannotMeasure>(text, sizeof text, tr(reason));
+    view_.notify(Tooltip::Unavailable, text, now);
+}
+// Once a search the user started ends (the next Scope display pass): no sure rate is explained with what to
+// change, since the row itself has room only for "no sure rate". A stale or cancelled one is not.
+void ApplicationController::baudSearchOutcome(uint32_t now) {
+    using State = decoding::DecodeJob::BaudSearch::State;
+    using Miss = decoding::DecodeJob::BaudSearch::Miss;
+    const auto &search = decoder_.baudSearch();
+    if (!baudSearchWatched_ || search.state == State::Running) return;
+    baudSearchWatched_ = false;
+    if (search.state != State::Done || search.miss == Miss::None || search.settingsHash != decoder_.settings().hash()) return;
+    char text[160];
+    switch (search.miss) {
+    case Miss::Threshold: i18n::format<TextId::MsgDetectBaudCannotMeasure>(text, sizeof text, tr(TextId::DecodeThresholdOutside)); break;
+    case Miss::FewEdges: i18n::copy(text, sizeof text, TextId::MsgDetectBaudFewEdges); break;
+    case Miss::BitsTooShort: i18n::copy(text, sizeof text, TextId::MsgDetectBaudBitsTooShort); break;
+    case Miss::TwoRates: i18n::copy(text, sizeof text, TextId::MsgDetectBaudTwoRates); break;
+    default: i18n::copy(text, sizeof text, TextId::MsgDetectBaudNoCleanRate); break;
+    }
+    view_.notify(Tooltip::Unavailable, text, now);
 }
 void ApplicationController::baudHintText(char *out, size_t capacity) const {
     using State = decoding::DecodeJob::BaudSearch::State;
@@ -232,6 +265,7 @@ const decoding::ResultSet *ApplicationController::decoderResult() const {
 }
 void ApplicationController::showDecoder(uint32_t now) {
     const auto &settings = prefs_.scope.decoder;
+    baudSearchOutcome(now);
     if (panel_ == Panel::Decoder && settings.enabled) { // The panel's live values (search progress, result).
         char hint[24];
         baudHintText(hint, sizeof hint);

@@ -259,7 +259,7 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
         return scopeCalibration_.nominal() ? calibration::ScopeCalibration::NominalGain
              : calibration_.factoryScale(channel) ? calibration_.displayGain(channel) : 0;
     }
-    // ZT706S service interleave offset (Unsupported elsewhere, and while a calibration runs):
+    // ZT706S service interleave offset (Unsupported elsewhere, Busy during calibration):
     // apply: in force for new records, not saved; save: the one in force to scope_interleave.json;
     // cancel: back to the saved one; reset: the factory record's, saved.
     DataStatus applyInterleave(float codes);
@@ -268,31 +268,30 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     DataStatus resetInterleave();
     calibration::InterleaveFile &interleaveFile() { return interleaveFile_; }
     double gainInForce(unsigned channel,unsigned range) const { return scopeCalibration_.gain().factor(channel,range); }
-    // The HIGH ADC's offset a new interleaved record takes, frozen in its metadata: the B2 service
-    // profile (applied or saved) else the factory record's (ScopeCalibration::interleaveOffset); and
-    // the saved one.
+    // The ZT706S offset in force and the saved profile. Each captured record keeps its own correction.
     float interleaveOffset() const { return scopeCalibration_.interleaveOffset(); }
     // No factory record: the Scope runs on the built-in defaults (ScopeCalibration::nominal), approximate.
     bool scopeNominal() const { return scopeCalibration_.nominal(); }
     const calibration::InterleaveProfile &savedInterleave() const { return interleaveFile_.values(); }
-    // Interleave of CH1 (InterleaveRule): the ZT703S user's choice (Settings > Device > Performance >
-    // Interleave CH1; off by default, any other board accepts only off), what keeps a request from it.
+    // Interleave CH1 mode and the conditions that keep a request from interleaving.
     bool selectInterleave(bool on) { return selectInterleave(on ? scope::InterleaveMode::On : scope::InterleaveMode::Off); }
     bool selectInterleave(scope::InterleaveMode mode);
     bool interleaveSelected() const;
     uint32_t interleaveBlockers(const ScopeRequest &request) const;
     uint32_t interleaveBlockers() const { return interleaveBlockers(request_); }
-    // ZT703S interleave offset of the clock that runs (Scope calibration > Interleave offset): begin
-    // (Ok, Busy, InvalidArgument: not interleaving now or not Auto, Unsupported), cancel, its state;
-    // whether the clock that runs has one (else its records interleave uncalibrated, offset 0).
+    // Measure with grounded CH1 in Auto trigger while interleaving. The ZT706S saves a single
+    // service offset, and the ZT703S saves one for the current timing.
     DataStatus beginInterleaveOffset(uint32_t now);
     void cancelInterleaveOffset();
     const calibration::InterleaveOffsetMeasurement &interleaveMeasurement() const { return interleaveMeasure_; }
     bool interleaveCalibrated() const;
     const float *interleaveOffsetAtClock() const; // The ZT703S offset measured at the clock that runs, or null.
 #if OPENOSC_BOARD == 703
+    // Outside a session each call reads the timer clock once. During one (interleaveMatchCalibrating)
+    // it reads none: the clock captured at the start serves until a retime makes it InvalidArgument.
+    // Reading RCC (SRD) while the DMA reads the ADC bus delays those reads (ISSUE33).
     DataStatus interleaveMatchReady() const;
-    void interleaveMatchCalibrating(bool on) { matchCalibrating_ = on; }
+    void interleaveMatchCalibrating(bool on);
     DataStatus saveInterleaveMatch(uint32_t coreHz, const Rational &rate, const scope::ChannelMetadata &channel,
                                    const scope::InterleaveMatch &filter);
 #endif
@@ -317,6 +316,7 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     calibration::ZeroSelection::Result factoryZero();
     dmm::Session &meter() { return meter_; }
     board::GeneratorOutput &generator() { return generator_; }
+    void referenceOutput(bool enabled) { referenceOutputEnabled_ = enabled; }
     // The ZT703S DAC stream shares the bus (Q-14, bus_load.cpp): while it runs (or announces its
     // start) the capture's maximum sample rate is halved (captureRateLimit). PWM and the ZT706S
     // module never load it. The one rule for the plans and for what the UI says about them.
@@ -422,6 +422,9 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     // the frequency tracking for the range correction and gain (the HIGH ADC's correction:
     // interleaveOffset, public above).
     bool interleaving(const ScopeRequest &request) const;
+    // The same policy and offset for a timer clock the caller has already read.
+    uint32_t interleaveBlockers(const ScopeRequest &request, uint32_t timerHz) const;
+    const float *interleaveOffsetAtClock(uint32_t timerHz) const;
     scope::FrontendSettings appliedFrontend(const ScopeRequest &request) const;
     scope::TriggerSettings triggerForFrame(const scope::FrameMetadata &metadata) const;
     void observeInterleave(const scope::FrameView &frame);
@@ -437,10 +440,9 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     bool startMeterUart();
     void applyMeterPower(bool enabled);
     void reportMeterStatus(DataStatus status) { if (!parallel_) status_ = status; }
-    // The calibration reference's policy (GitHub #32, #230), each pass: as the factory main firmware,
-    // in Scope only (its DMM start never runs the output); never while stopping, across a clock change,
-    // during a zero calibration or while the DMM serial output has the jack.
+    // The calibration reference follows the user's setting and the Scope's current operating state.
     bool referenceAllowed() const;
+    bool referenceOutputEnabled_ = true;
     void serviceScopeCapture(uint32_t now);
     static constexpr uint32_t ConfigQuietMs = 20;
     static constexpr double FullRateSamples = 100e6;
@@ -480,7 +482,8 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     calibration::InterleaveFile interleaveFile_;
 #if OPENOSC_BOARD == 703
     calibration::InterleaveMatchProfiles interleaveMatchProfiles_;
-    bool matchCalibrating_ = false;
+    // The timer clock captured when the session started, zero outside one, and the retime count then.
+    uint32_t matchTimerHz_ = 0, matchClockChanges_ = 0;
     const scope::InterleaveMatch *matchFor(const scope::FrameMetadata &metadata,
                                           const scope::FrontendSettings &frontend, const Rational &rate) const;
 #endif
@@ -540,7 +543,7 @@ class DataAccess : private calibration::ZeroInstrument, private generator::BusCl
     scope::HeldTrigger heldTrigger_;
     scope::InterleaveTracker interleave_; // ZT706S: CH1's frequency, range correction and gain (InterleaveTracker).
     bool interleaveHeadroom_ = false; // ZT703S: a higher physical range after sustained clipping.
-    scope::InterleaveConditions::Inputs interleaveInputs(const ScopeRequest &request) const;
+    scope::InterleaveConditions::Inputs interleaveInputs(const ScopeRequest &request, uint32_t timerHz) const;
     float recordInterleaveOffset() const;
     // The ZT706S factory interleave and its curves (range correction, display gain); never the ZT703S's.
     static constexpr bool factoryInterleave() { return board::Current::Features.adcInterleave; }

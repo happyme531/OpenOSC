@@ -1,6 +1,9 @@
 name: Update download counters
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/download-badges.yml']
   release:
     types: [published]
   schedule:
@@ -21,7 +24,8 @@ jobs:
       - name: Check out badge data
         uses: actions/checkout@v7
         with:
-          ref: download-badges
+          # Preserve the README URLs while keeping automated updates out of the branch list.
+          ref: refs/tags/download-badges
 
       - name: Count published release downloads
         env:
@@ -29,17 +33,53 @@ jobs:
         shell: bash
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e -s '
+            def download_bucket:
+              ascii_downcase | sub("-v[0-9]+[.][0-9]+[.][0-9]+(?=[.][^.]+$)"; "") |
+              {
+                "openosc-firmware-zt703s.osc": "ZT703S",
+                "openosc-firmware-zt706s.osc": "ZT706S",
+                "openosc-localized-firmware.zip": "localized",
+                "openosc-esp32-c3.zip": "ESP32C3",
+                "esp32c3-addon.bin": "ESP32C3",
+                "esp32c3-addon-app.bin": "ESP32C3",
+                "esp32c3-addon-recovery.bin": "ESP32C3",
+                "openosc-esp32-s3.zip": "ESP32S3"
+              }[.];
+
             reduce (.[][] | select(.draft == false) | .assets[]) as $asset (
-              # Recorded downloads from replaced pre-releases and superseded v0.22.5 assets.
-              {total: 29, ZT703S: 9, ZT706S: 4};
+              # Historical downloads include 17 from the replaced v0.23.3 ESP32-C3 ZIP.
+              {total: 46, ZT703S: 9, ZT706S: 4, localized: 0, ESP32C3: 17, ESP32S3: 0};
               .total += $asset.download_count |
-              (($asset.name | capture("^OpenOSC-Firmware-(?<model>ZT703S|ZT706S)(?:-v[0-9]+[.][0-9]+[.][0-9]+)?[.]OSC$"; "i").model | ascii_upcase) // null) as $model |
-              if $model then .[$model] += $asset.download_count else . end
+              ($asset.name | download_bucket) as $bucket |
+              if $bucket then .[$bucket] += $asset.download_count else . end
             )
           ' > downloads.json
-          if git diff --quiet -- downloads.json; then
+
+          python3 <<'PY'
+          import json
+          from pathlib import Path
+
+          total = str(int(json.loads(Path("downloads.json").read_text())["total"]))
+          label_width = 75
+          count_width = len(total) * 7 + 12
+          width = label_width + count_width
+          svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="18" role="img" aria-label="downloads: {total}">
+            <title>downloads: {total}</title>
+            <rect width="{width}" height="18" rx="4" fill="#2e7d32"/>
+            <path fill="#555" d="M4 0h{label_width - 4}v18H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4Z"/>
+            <g fill="#fff" font-family="Verdana, sans-serif" font-size="11" text-anchor="middle">
+              <text x="{label_width / 2}" y="13">downloads</text>
+              <text x="{label_width + count_width / 2}" y="13">{total}</text>
+            </g>
+          </svg>
+          '''
+          Path("downloads-total.svg").write_text(svg, encoding="utf-8")
+          PY
+
+          git add -- downloads.json downloads-total.svg
+          if git diff --cached --quiet; then
             exit 0
           fi
-          git add -- downloads.json
+          previous=$(git rev-parse HEAD)
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh release download counts'
-          git push origin HEAD:refs/heads/download-badges
+          git push --force-with-lease="refs/tags/download-badges:$previous" origin HEAD:refs/tags/download-badges

@@ -18,7 +18,13 @@ ui::SettingsProperties ApplicationController::settingsRows() const {
     for (unsigned c = 0; c < 2; ++c) status.factoryGainHundredths[c] = uint16_t(std::lround(data_.factoryScaleGain(c) * 100));
     status.interleaveInForce = data_.interleaveOffset();
     status.interleaveSaved = data_.savedInterleave().offset; status.interleaveSavedEnabled = data_.savedInterleave().enabled;
-    ui::SettingsProperties rows(settingsMenu_, prefs_, ClockControl::activeMode(), calibrationDraft_, status);
+    // The Offset row shows and starts from the offset in force (a measurement, Save, Cancel, Reset, a
+    // reload or SCPI may change it); only its live edit keeps the value being chosen.
+    auto draft = calibrationDraft_;
+    const bool editing = state_.settingsOpen && navigator_.mode() == ui::PropertyNavigator::Mode::Number &&
+                         settingsMenu_.current().action == ui::SettingsAction::InterleaveOffset;
+    if (!editing) draft.followInterleave(status.interleaveInForce);
+    ui::SettingsProperties rows(settingsMenu_, prefs_, ClockControl::activeMode(), draft, status);
     const auto *clocked = data_.interleaveOffsetAtClock();
     rows.interleave({data_.interleaveBlockers(), data_.interleaveCalibrated(), clocked ? *clocked : 0.f,
                      data_.interleaveMeasurement().active()});
@@ -45,11 +51,13 @@ void ApplicationController::settingsKeys(uint32_t keys, uint32_t now) {
         navigator_.reset(settingsMenu_.selected());
         return true;
     };
-    if (settingsMenu_.information()) { // About and Storage also return on MENU.
+    if (settingsMenu_.information()) { // About, Storage and Memory also return on MENU.
         if (((keys & Keypad::Menu) || navigator_.backPressed(keys)) && back()) showSettings();
         return;
     }
     auto rows = settingsRows();
+    // An edit begins from the draft shown (the interleave offset in force), not from an older one.
+    if (navigator_.mode() == ui::PropertyNavigator::Mode::Browse) calibrationDraft_ = rows.calibration();
     const auto outcome = navigator_.keys(keys, rows);
     settingsMenu_.select(navigator_.row());
     switch (outcome) {
@@ -121,7 +129,12 @@ void ApplicationController::applySettings(const Preferences &chosen, uint32_t no
     battery_.trim(prefs_.batteryGainPermille, prefs_.batteryOffsetMv); // Shown at once, the low verdict untouched.
     prefs_.idle = chosen.idle;
     prefs_.generatorStartup = chosen.generatorStartup; // The confirmed state is already followed.
+    prefs_.generatorReference = chosen.generatorReference;
+    data_.referenceOutput(prefs_.generatorReference);
     prefs_.panReverse = chosen.panReverse; prefs_.holdTime = chosen.holdTime;
+    prefs_.scopeAdjustmentPopups = chosen.scopeAdjustmentPopups;
+    prefs_.meterAdjustmentPopups = chosen.meterAdjustmentPopups;
+    if (uiReady_) dismissDisabledAdjustment();
     prefs_.menuLeftStep = chosen.menuLeftStep;
     // Menu contrast (GitHub #44): the next menu draw takes it; the open Settings page is redrawn after this.
     prefs_.menuContrast = chosen.menuContrast; view_.menuContrast(prefs_.menuContrast);

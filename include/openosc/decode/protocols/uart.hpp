@@ -123,6 +123,10 @@ public:
     // unconfirmed (BaudValidator decides), never to be shown or applied on its own.
     uint64_t pointsQ16() const;
     uint32_t candidateBaud(const Rational &samplesPerSecond) const;
+    // No candidate because the line outpaces the sample rate: of 8 or more intervals, one is under 2
+    // points and at least half are 4 points or less (bits of 1 to 2 points: runs of one or two bits). A
+    // glitch on a well sampled line leaves most intervals long: that is the threshold's, not the rate's.
+    bool undersampled() const;
 private:
     uint32_t intervals_[Intervals]{};
     uint32_t last_ = 0;
@@ -132,6 +136,7 @@ private:
 struct BaudHint {
     uint32_t baud = 0;             // Of the best lane (0: none decoded anything).
     uint16_t valid = 0, invalid = 0;
+    uint8_t passing = 0;           // The rates that decoded cleanly: 2 or more is a harmonic, unsure.
     bool confirmed = false;        // Only then may the UI offer it (as a hint).
 };
 class BaudValidator {

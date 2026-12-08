@@ -5,8 +5,8 @@
 #include "boot_splash_images.hpp"
 
 namespace openosc::boot_splash {
+#ifdef OPENOSC_APPLICATION
 namespace {
-static_assert(sizeof Images / sizeof *Images == unsigned(Style::Count), "boot style table mismatch");
 // The handoff is at 0x2001ff40 and the reset record begins at 0x2001ff80.
 volatile uint32_t *const Seed = reinterpret_cast<volatile uint32_t*>(0x2001ff58);
 
@@ -41,16 +41,11 @@ uint32_t randomWord() {
     return word;
 }
 } // namespace
+#endif
 
-Style choose() {
-    return Style((uint64_t(randomWord()) * unsigned(Style::Count)) >> 32);
-}
-
-void draw(Style style, uint16_t *frame) {
-    const unsigned index = valid(style) ? unsigned(style) : 0;
-    const auto &image = Images[index];
-    auto *cursor = image.commands;
-    const auto *end = cursor + image.size;
+void draw(uint16_t *frame) {
+    auto *cursor = Splash.commands;
+    const auto *end = cursor + Splash.size;
     unsigned written = 0, nextService = 1024;
     while (cursor != end) {
         const uint8_t command = *cursor++;
@@ -58,19 +53,17 @@ void draw(Style style, uint16_t *frame) {
         if (command & 0x80) {
             while (count--) { frame[written] = frame[written - Display::Width]; ++written; }
         } else if (command & 0x40) {
-            const auto color = image.colors[*cursor++];
+            const auto color = Splash.colors[*cursor++];
             while (count--) frame[written++] = color;
         } else {
-            while (count--) frame[written++] = image.colors[*cursor++];
+            while (count--) frame[written++] = Splash.colors[*cursor++];
         }
         if (written >= nextService) { Board::service(); nextService += 1024; }
     }
 #ifdef OPENOSC_APPLICATION
-    // The style picker in the Recovery or the application has already obtained a random word.
-    const uint32_t word = Seed[0];
-    uint32_t seed = word == ~Seed[1] ? word : randomWord();
+    uint32_t seed = randomWord();
     if (!seed) seed = 0x9e3779b9;
-    for (const auto &group : Credits[index]) {
+    for (const auto &group : Credits) {
         drawCredits<CreditSlots>(group, frame, seed, CreditColumns, CreditColumnWidth, CreditRowStride);
         Board::service();
     }

@@ -14,6 +14,8 @@ namespace {
 // The notice: two lines of IBM Plex 12 over the cards, grown upward to the status bar for a longer one.
 constexpr int ToastX = 8, ToastWidth = 304, ToastHeight = 40, ToastPadding = 4, ToastBottom = 218;
 constexpr int ToastTallest = ToastBottom - ui::StatusBarLayout::Height;
+constexpr int AdjustmentWidth = 176, AdjustmentHeight = 54;
+constexpr uint32_t AdjustmentDuration = 1250;
 }
 void ApplicationView::build(const Theme &theme) {
     const auto shell = host_.shell(); // A rebuild: the screen in front, restored below.
@@ -22,8 +24,11 @@ void ApplicationView::build(const Theme &theme) {
     previewMenuIndex_ = -1;
     menuContent_.reset(); menuRetained_=false; draftPreviewObject_=nullptr; menuUptime_=nullptr; sessionTrendLive_=false;
     if (toast_) lv_obj_delete(toast_);
+    if (adjustment_) lv_obj_delete(adjustment_);
+    adjustment_ = adjustmentTitle_ = adjustmentValue_ = nullptr;
     if (generatorIndicator_) lv_obj_delete(generatorIndicator_);
     if (usbIndicator_) lv_obj_delete(usbIndicator_);
+    if (wifiIndicator_) lv_obj_delete(wifiIndicator_);
     if (fps_) lv_obj_delete(fps_);
     if (trigger_) lv_obj_delete(trigger_);
     if (edge_) lv_obj_delete(edge_);
@@ -66,6 +71,8 @@ void ApplicationView::build(const Theme &theme) {
     generatorOn_ = false;
     usbIndicator_ = ui::StatusIcons::usb(screen, Layout::Usb.x, 4, theme.accent);
     lv_obj_set_hidden(usbIndicator_,true); usbConnected_ = false;
+    wifiIndicator_ = ui::StatusIcons::wifi(screen, Layout::WifiIconClockOff.x, 4, theme.accent);
+    lv_obj_set_hidden(wifiIndicator_,true); wireless_ = companion::Wireless::Hidden;
     overview_.create(screen, theme);
     edge_ = lv_line_create(screen);
     lv_obj_set_pos(edge_,Layout::edge(Layout::Trigger).x,5);
@@ -113,12 +120,15 @@ void ApplicationView::refreshIndicators() {
     // right side (overview, USB, GEN) lies past the widest state and never gives way.
     using Layout = ui::StatusBarLayout;
     statusRight_ = host_.statusRight();
-    const bool scope = mode_ == MeasurementMode::Oscilloscope && !bodeHeader_;
+    const bool scope = overviewShown();
     overview_.visible(scope);
     const bool trigger = scope && trigger_ && edge_ && Layout::trigger(statusRight_);
     if (trigger_) lv_obj_set_hidden(trigger_, !trigger);
     if (edge_) lv_obj_set_hidden(edge_, !trigger);
     if (channelTag_) lv_obj_set_hidden(channelTag_, !trigger || channelTagChannel_ == NoTriggerChannel);
+    const bool dense = scope && battery_.text() && wirelessShown();
+    if (usbIndicator_) lv_obj_set_hidden(usbIndicator_, !usbConnected_ ||
+        (dense && !Layout::clear(statusRight_, Layout::UsbDense2)));
     placeFps();
     placeClock();
 }
@@ -128,18 +138,26 @@ void ApplicationView::raiseStatusIndicator(lv_obj_t *indicator) {
 // The run profile glyph: enabled in the Scope, left of the battery; beside a text battery USB, GEN and
 // the overview close up. Moved only when the setting, the mode or the battery display changes (never
 // by a reading, a state or the profile); the glyph unless no profile runs. No pill reaches either.
+// The wireless glyph joins this row: left of the clock glyph (or the battery), and a text battery with
+// it closes the USB/GEN/overview chain one step further up (Dense2) to clear it.
 void ApplicationView::placeClock() {
     if (!clock_ || !usbIndicator_ || !generatorIndicator_ || !overview_.root()) return;
     using Layout = ui::StatusBarLayout;
     const bool on = clockEnabled_ && mode_ == MeasurementMode::Oscilloscope;
-    const uint8_t layout = !on ? 0 : battery_.text() ? 2 : 1;
+    const bool textBattery = battery_.text();
+    const bool dense2 = overviewShown() && textBattery && wirelessShown();
+    const bool dense1 = overviewShown() && textBattery && !wirelessShown() && on;
+    const uint8_t layout = (textBattery ? 1 : 0) | (on ? 2 : 0) | (dense1 ? 4 : 0) | (dense2 ? 8 : 0);
     if (layout != clockLayout_) {
         clockLayout_ = layout;
-        const bool dense = layout == 2;
-        lv_obj_set_x(usbIndicator_, (dense ? Layout::UsbDense : Layout::Usb).x);
-        lv_obj_set_x(generatorIndicator_, (dense ? Layout::GeneratorDense : Layout::Generator).x);
-        lv_obj_set_x(overview_.root(), (dense ? Layout::OverviewDense : Layout::Overview).x);
-        lv_obj_set_pos(clock_, Layout::clock(dense).x, Layout::clockY(dense));
+        // The chain clears the leftmost glyph on the right: the wireless glyph sits left of the clock
+        // glyph, which sits left of the battery. Only a text battery needs the room; the widest icon
+        // glyph (285) still clears the overview's usual right edge (282), so it never closes up.
+        lv_obj_set_x(usbIndicator_, (dense2 ? Layout::UsbDense2 : dense1 ? Layout::UsbDense : Layout::Usb).x);
+        lv_obj_set_x(generatorIndicator_, (dense2 ? Layout::GeneratorDense2 : dense1 ? Layout::GeneratorDense : Layout::Generator).x);
+        lv_obj_set_x(overview_.root(), (dense2 ? Layout::OverviewDense2 : dense1 ? Layout::OverviewDense : Layout::Overview).x);
+        lv_obj_set_pos(clock_, Layout::clock(textBattery).x, Layout::clockY(textBattery));
+        if (wifiIndicator_) lv_obj_set_x(wifiIndicator_, Layout::wifi(textBattery, on).x);
     }
     const bool visible = on && ui::ProfileGlyph::shown(clockMode_);
     if (visible == !lv_obj_is_hidden(clock_)) return;
@@ -182,11 +200,13 @@ void ApplicationView::drawClock(lv_event_t *event) {
             lv_draw_rect(layer, &ink, &run);
         }
 }
-// The counter has its own column; only a pill wide enough to reach it hides it.
+// The counter has its own column; only a pill wide enough to reach it hides it. Dense2 (text battery +
+// wireless glyph) puts USB on the counter's column, so there the counter yields.
 void ApplicationView::placeFps(bool force) {
     using Layout = ui::StatusBarLayout;
     if (!fps_ || !trigger_) return; // Not built yet.
-    const bool visible = fpsWanted_ && Layout::clear(statusRight_, Layout::Fps) && !bodeHeader_;
+    const bool visible = fpsWanted_ && Layout::clear(statusRight_, Layout::Fps) && !bodeHeader_ &&
+        !(overviewShown() && battery_.text() && wirelessShown() && usbConnected_);
     if (!force && visible == fpsVisible_) return;
     fpsVisible_ = visible;
     lv_obj_set_hidden(fps_, !visible);
@@ -260,8 +280,14 @@ void ApplicationView::counter(bool visible, const char *text) {
     if (changed) lv_label_set_text(fps_, text);
     placeFps(changed); // Its width changed: placed again.
 }
+void ApplicationView::multimeter(const dmm::Result &result, bool held, DataStatus status, const ui::MeterContext &context) {
+    const auto previous = meter_.paletteScheme();
+    meter_.update(result, held, status, context);
+    if (meter_.paletteScheme() != previous) paintStatusIndicators();
+}
 void ApplicationView::scopeAppearance(const ScopeAppearance &appearance) {
     if (!appearance.valid() || appearance == scopeAppearance_) return;
+    dismissAdjustment();
     scopeAppearance_ = appearance;
     if (!theme_) return;
     applyScopeTheme(true);
@@ -275,14 +301,31 @@ void ApplicationView::paintShell() {
     lv_obj_set_style_bg_color(menu_, lv_color_hex(t.background), 0);
     lv_obj_set_style_border_color(menu_, lv_color_hex(t.grid), 0);
     ui::Elements::overlayPanel(toast_, t);
-    lv_obj_set_style_image_recolor(usbIndicator_, lv_color_hex(t.accent), 0);
-    lv_obj_set_style_image_recolor(generatorIndicator_, lv_color_hex(t.generator), 0);
+    paintStatusIndicators();
     lv_obj_set_style_line_color(edge_, lv_color_hex(t.muted), 0);
-    lv_obj_set_style_text_color(fps_, lv_color_hex(t.muted), 0);
     refreshTriggerColors(channelTagChannel_);
     overview_.palette(t);
     bode_.colors(t);
     paintClock();
+}
+void ApplicationView::paintStatusIndicators() {
+    const auto &theme = shown();
+    uint32_t muted = theme.muted, usb = theme.accent, generator = theme.generator;
+    if (mode_ == MeasurementMode::Multimeter && ui::MeterStyles::colorsShell(meter_.paletteScheme())) {
+        const auto &palette = meter_.look().palette;
+        host_.chromeBackground(palette.background);
+        muted = palette.muted;
+        usb = palette.accent;
+        generator = palette.needle;
+        battery_.colors(palette.muted, palette.accent, palette.alert);
+    } else {
+        if (mode_ == MeasurementMode::Multimeter) host_.chromeBackground(theme.background);
+        battery_.colors();
+    }
+    lv_obj_set_style_image_recolor(usbIndicator_, lv_color_hex(usb), 0);
+    paintWireless();
+    lv_obj_set_style_image_recolor(generatorIndicator_, lv_color_hex(generator), 0);
+    ui::Elements::textColor(fps_, muted);
 }
 // The Scope's theme: the base theme under the appearance's look (ScopeStyles); the host repaints the
 // Scope with it when it shows, nothing is rebuilt.
@@ -293,6 +336,7 @@ void ApplicationView::applyScopeTheme(bool apply) {
 }
 void ApplicationView::measurement(const ApplicationState &state) {
     if (unsigned(state.mode) >= InstrumentModeCount) return;
+    dismissAdjustment();
     mode_ = state.mode;
     menuUptime_ = nullptr;
     restoreMenuOrder();
@@ -306,6 +350,7 @@ void ApplicationView::measurement(const ApplicationState &state) {
     refreshIndicators();
 }
 void ApplicationView::bodePlot(const ui::BodeViewData &data) {
+    dismissAdjustment();
     host_.overlay(true);
     menuUptime_ = nullptr;
     restoreMenuOrder();
@@ -326,8 +371,31 @@ void ApplicationView::generatorActive(bool enabled) {
 }
 void ApplicationView::usbConnected(bool connected) {
     if (usbConnected_ == connected) return;
-    usbConnected_ = connected; lv_obj_set_hidden(usbIndicator_,!connected);
+    usbConnected_ = connected;
+    refreshIndicators();
     if (connected) raiseStatusIndicator(usbIndicator_);
+}
+void ApplicationView::wireless(companion::Wireless state) {
+    if (!wifiIndicator_ || wireless_ == state) return;
+    const bool wasShown = wirelessShown();
+    wireless_ = state;
+    lv_obj_set_hidden(wifiIndicator_, !wirelessShown());
+    ui::StatusIcons::wifiJoining(wifiIndicator_, state == companion::Wireless::Joining);
+    paintWireless();
+    if (wirelessShown() && !wasShown) raiseStatusIndicator(wifiIndicator_);
+    // Shown or hidden: the glyph joins or leaves the row, so the chain a text battery pushes closes up
+    // (Dense2) or opens and the counter yields or takes back its right end.
+    if (wirelessShown() != wasShown) refreshIndicators();
+}
+// The accent of the status bar (the DMM palette's when it colours the shell, as USB's), muted while Idle.
+void ApplicationView::paintWireless() {
+    if (!wifiIndicator_) return;
+    const auto &theme = shown();
+    const bool shell = mode_ == MeasurementMode::Multimeter && ui::MeterStyles::colorsShell(meter_.paletteScheme());
+    const bool idle = wireless_ == companion::Wireless::Idle;
+    const uint32_t ink = shell ? (idle ? meter_.look().palette.muted : meter_.look().palette.accent)
+                               : (idle ? theme.muted : theme.accent);
+    lv_obj_set_style_image_recolor(wifiIndicator_, lv_color_hex(ink), 0);
 }
 void ApplicationView::notify(Tooltip kind, const char *text, uint32_t now, Notice notice) {
     if (!Tooltips::shown(tooltipsHidden_, kind)) return; // Before LVGL: a hidden kind costs nothing.
@@ -375,11 +443,73 @@ void ApplicationView::dismissNotice(Notice kind) {
     lv_obj_set_hidden(toast_, true);
     notice_ = Notice::None;
 }
+bool ApplicationView::showAdjustment(const char *title, const char *value, uint32_t now, bool editor) {
+    if (!menu_) return false;
+    lv_area_t area;
+    if (editor) {
+        if (mode_ != MeasurementMode::Oscilloscope || lv_obj_is_hidden(menu_)) return false;
+        area = {8, MenuTop, 311, MenuTop + MenuHeight - 1};
+    } else if (mode_ == MeasurementMode::Oscilloscope) {
+        if (!host_.traceDrawn()) return false;
+        area = host_.waveform().plotArea();
+    } else if (mode_ == MeasurementMode::Multimeter && !host_.overlayActive()) {
+        using Layout = ui::ScreenLayout;
+        area = {Layout::ButtonsX, Layout::Top, Layout::ButtonsX + Layout::ButtonsWidth - 1, Layout::MenuKeysY - 1};
+    } else return false;
+    if (lv_area_get_width(&area) < AdjustmentWidth || lv_area_get_height(&area) < AdjustmentHeight) return false;
+    if (!adjustment_) {
+        adjustment_ = lv_obj_create(lv_obj_get_parent(menu_));
+        lv_obj_remove_style_all(adjustment_);
+        lv_obj_set_clickable(adjustment_, false);
+        lv_obj_set_scrollable(adjustment_, false);
+        lv_obj_set_hidden(adjustment_, true);
+        adjustmentTitle_ = label(adjustment_, "", 6, 3);
+        adjustmentValue_ = label(adjustment_, "", 6, 18);
+        lv_obj_set_style_text_align(adjustmentTitle_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_align(adjustmentValue_, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    if (lv_obj_is_hidden(adjustment_)) {
+        ui::Elements::overlayPanel(adjustment_, shown());
+        lv_obj_set_style_bg_opa(adjustment_, LV_OPA_80, 0);
+        lv_obj_set_style_radius(adjustment_, 5, 0);
+        ui::Elements::textColor(adjustmentTitle_, shown().accent);
+        ui::Elements::textColor(adjustmentValue_, shown().foreground);
+    }
+    constexpr int Padding = 14;
+    const int titleWidth = ui::Elements::textWidth(title, 12), valueWidth = ui::Elements::textWidth(value, 24);
+    const int width = std::clamp(std::max(titleWidth, valueWidth) + Padding, AdjustmentWidth,
+                                 std::min<int>(lv_area_get_width(&area), 236));
+    lv_obj_set_size(adjustment_, width, AdjustmentHeight);
+    lv_obj_set_width(adjustmentTitle_, width - Padding);
+    lv_obj_set_width(adjustmentValue_, width - Padding);
+    unsigned valueSize = 24;
+    if (valueWidth > width - Padding) valueSize = ui::Elements::textWidth(value, 14) > width - Padding ? 12 : 14;
+    const auto *face = font(valueSize);
+    if (lv_obj_get_style_text_font(adjustmentValue_, LV_PART_MAIN) != face)
+        lv_obj_set_style_text_font(adjustmentValue_, face, 0);
+    lv_obj_set_pos(adjustment_, (area.x1 + area.x2 + 1 - width) / 2,
+                   (area.y1 + area.y2 + 1 - AdjustmentHeight) / 2);
+    ui::Elements::setText(adjustmentTitle_, title);
+    ui::Elements::setText(adjustmentValue_, value);
+    lv_obj_set_hidden(adjustment_, false);
+    lv_obj_move_foreground(adjustment_);
+    adjustmentEditor_ = editor;
+    adjustmentUntil_ = now + AdjustmentDuration;
+    return true;
+}
+void ApplicationView::dismissAdjustment() {
+    if (adjustment_) lv_obj_set_hidden(adjustment_, true);
+}
 void ApplicationView::service(uint32_t now) {
     host_.waveform().service(now);
     // The overview follows the projection itself, so HOLD pan and zoom move it without a new frame.
     if (mode_ == MeasurementMode::Oscilloscope && !host_.overlayActive()) overview_.update(host_.waveform().model(), host_.channelView());
     if (statusRight_ != host_.statusRight()) refreshIndicators(); // Also catches states set by the screens.
+    if (adjustment_ && !lv_obj_is_hidden(adjustment_)) {
+        const bool covered = adjustmentEditor_ ? lv_obj_is_hidden(menu_) :
+            mode_ == MeasurementMode::Oscilloscope ? !host_.traceDrawn() : host_.overlayActive();
+        if (covered || int32_t(now - adjustmentUntil_) >= 0) dismissAdjustment();
+    }
     // Panels that refresh themselves must not bury a message the user has yet to read.
     if (toastShowing() && lv_obj_get_index(toast_)+1!=int32_t(lv_obj_get_child_count(lv_obj_get_parent(toast_))))
         lv_obj_move_foreground(toast_);

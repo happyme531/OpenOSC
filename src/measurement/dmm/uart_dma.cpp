@@ -78,6 +78,9 @@ bool UartDma::start() {
     read_ = 0;
     received_ = 0;
     errors_ = overflows_ = 0;
+    // Ok before the interrupts are attached: a transfer error reported while the UART comes up stays
+    // HardwareError for the link watchdog's UART restart.
+    status_ = DataStatus::Ok;
     active_ = this;
     Interrupts::attach(UART5_IRQn, uartInterrupt);
     Interrupts::attach(DMA1_Stream4_IRQn, dmaInterrupt);
@@ -88,12 +91,12 @@ bool UartDma::start() {
     while ((UART5->ISR & (USART_ISR_TEACK | USART_ISR_REACK)) != (USART_ISR_TEACK | USART_ISR_REACK)) {
         Board::service();
         if (Board::milliseconds() - ready > 10) {
-            stop();
-            status_ = DataStatus::Timeout;
+            // A stop that failed keeps its HardwareError (the lease stays held).
+            if (stop())
+                status_ = DataStatus::Timeout;
             return false;
         }
     }
-    status_ = DataStatus::Ok;
     txStatus_ = DataStatus::NoData;
     return true;
 }

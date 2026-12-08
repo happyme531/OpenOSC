@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.16)
+# PlatformIO selects esp32c3 or esp32s3 for each environment. Other ESP-IDF builds default to esp32c3.
+set(IDF_TARGET esp32c3 CACHE STRING "Companion MCU: esp32c3 or esp32s3")
+set(openosc_version_file "${CMAKE_CURRENT_LIST_DIR}/../../VERSION")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${openosc_version_file}")
+file(STRINGS "${openosc_version_file}" PROJECT_VER LIMIT_COUNT 1)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+if(OPENOSC_COMPANION_RECOVERY)
+    project(openosc_companion_recovery_web)
+else()
+    project(openosc_companion)
+endif()

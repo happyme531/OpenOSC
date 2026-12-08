@@ -1,5 +1,6 @@
 #pragma once
 #include "openosc/settings/preferences.hpp"
+#include "openosc/companion/wireless_glyph.hpp"
 #include "openosc/settings/tooltips.hpp"
 #include "openosc/ui/components/profile_glyph.hpp"
 #include "openosc/ui/components/bode_view.hpp"
@@ -10,6 +11,7 @@
 #include "openosc/ui/screens/meter_screen.hpp"
 #include "openosc/ui/screens/scope_screen.hpp"
 #include "openosc/ui/editors/frequency_editor.hpp"
+#include "openosc/ui/editors/text_keyboard.hpp"
 #include "openosc/ui/editors/property_list.hpp"
 #include "openosc/ui/settings/view.hpp"
 #include "openosc/ui/components/choice_popup.hpp"
@@ -75,10 +77,8 @@ public:
     void scopeAppearance(const ScopeAppearance &appearance);
     const ScopeAppearance &scopeAppearance() const { return scopeAppearance_; }
     void multimeter(const dmm::Result &result, bool held, DataStatus status,
-                    const dmm::Statistics *statistics = nullptr) { meter_.update(result, held, status, {statistics}); }
-    void multimeter(const dmm::Result &result, bool held, DataStatus status, const ui::MeterContext &context) {
-        meter_.update(result, held, status, context);
-    }
+                    const dmm::Statistics *statistics = nullptr) { multimeter(result, held, status, ui::MeterContext{statistics}); }
+    void multimeter(const dmm::Result &result, bool held, DataStatus status, const ui::MeterContext &context);
     void generator(const generator::Snapshot &snapshot) { generator_.update(snapshot); }
     void multimeterStatus(const dmm::Result &result, bool held, DataStatus status, bool relative = false, const char *hold = nullptr) {
         meter_.status(result, held, status, relative, hold);
@@ -94,6 +94,8 @@ public:
     const ui::SoftKeys &generatorKeys(const ui::GeneratorKeys &keys) { return generator_.keys(keys); }
     void generatorActive(bool enabled);
     void usbConnected(bool connected);
+    // The status bar's wireless glyph (companion::wirelessGlyph): its map, colour and place. Unchanged: nothing.
+    void wireless(companion::Wireless state);
     void battery(const power::BatteryState &state) { battery_.update(state); }
     void batteryDisplay(uint32_t mode);
     void fps(bool visible, uint32_t value);
@@ -116,9 +118,12 @@ public:
     void properties(const ui::PropertyList &properties, unsigned selected); // Browsing on `selected`.
     void properties(const ui::PropertyList &properties, const ui::PropertyNavigator &navigator);
     void frequencyEditor(const ui::FrequencyEditor &editor);
+    // A line typed on the on-screen keyboard (a Wi-Fi password), for `target` (the network).
+    void keyboard(ui::TextRef title, const char *target, const ui::TextKeyboard &keyboard);
     void settings(const ui::SettingsMenu &menu, const ui::SettingsProperties &rows, const ui::PropertyNavigator &navigator,
                   const char *persistence);
     void information(const ui::SettingsMenu &menu, const DeviceInfo &info);
+    void memory(const ui::SettingsMenu &menu, const MemoryReport &report);
     void images(const ui::ImageList &images);
     void imagePreview(const char *name,const uint16_t *pixels, bool fullSize = false, const char *keys = "");
     // The saved DMM sessions (GitHub #144): their list, and one's trend in the menu box, titled with
@@ -150,6 +155,10 @@ public:
     lv_obj_t *menu() const { return menu_; } // Tests: the menu's box.
     const char *toast() const { return toastShowing() ? lv_label_get_text(toast_) : ""; } // On show now.
     bool toastShowing() const { return notice_ != Notice::None; } // A notice is on show (store(): none over another).
+    // A confirmed local change. The editor flag allows a pop-up over a Scope Channel or Trigger panel.
+    bool showAdjustment(const char *title, const char *value, uint32_t now, bool editor = false);
+    void dismissAdjustment();
+    lv_obj_t *adjustment() const { return adjustment_; } // Tests.
     // The frequency response plot (GitHub #72), hidden until shown. Shown as a menu is: the
     // host's overlay (no Scope elements drawn under it, the keys' bar at the bottom), the menu box hidden.
     ui::BodeView &bode() { return bode_; }
@@ -187,6 +196,7 @@ private:
     // popups and status shell too), the base theme on the DMM and the generator.
     const Theme &shown() const { return mode_ == MeasurementMode::Oscilloscope ? scopeTheme_ : *theme_; }
     void paintShell(); // The status shell, menu frame and toast in shown()'s colours.
+    void paintStatusIndicators();
     ui::ScreenHost host_;
     ui::BatteryIndicator battery_;
     ui::ImageBrowserView imageBrowser_;
@@ -195,7 +205,7 @@ private:
     ui::ScopeScreen scope_;
     ui::MeterScreen meter_;
     ui::GeneratorScreen generator_;
-    lv_obj_t *menu_ = nullptr, *toast_ = nullptr, *generatorIndicator_ = nullptr, *usbIndicator_ = nullptr, *fps_ = nullptr, *trigger_ = nullptr, *edge_ = nullptr, *channelTag_ = nullptr;
+    lv_obj_t *menu_ = nullptr, *toast_ = nullptr, *generatorIndicator_ = nullptr, *usbIndicator_ = nullptr, *wifiIndicator_ = nullptr, *fps_ = nullptr, *trigger_ = nullptr, *edge_ = nullptr, *channelTag_ = nullptr;
     int32_t previewMenuIndex_ = -1; // The menu's previous position while a 1:1 preview is in front.
     static constexpr unsigned NoTriggerChannel = 2;
     unsigned channelTagChannel_ = NoTriggerChannel;
@@ -205,6 +215,9 @@ private:
     ui::RecordOverview overview_;
     ui::PowerHoldOverlay powerHold_;
     void refreshIndicators();
+    void paintWireless(); // The wireless glyph's ink: muted while Idle, the accent otherwise.
+    bool wirelessShown() const { return wireless_ != companion::Wireless::Hidden; }
+    bool overviewShown() const { return mode_ == MeasurementMode::Oscilloscope && !bodeHeader_; }
     void placeFps(bool force = false);
     void placeClock();
     void paintClock();
@@ -219,16 +232,21 @@ private:
 #endif
     bool bodeHeader_ = false;
     bool clockEnabled_ = false;
-    // Where the glyph and the right side are: 0 the usual places (Off, outside the Scope), 1 beside the
-    // battery icon, 2 beside a text battery with USB/GEN/overview closed up (StatusBarLayout::clock).
+    // Where the glyph and the right side are: bit 0 the battery is a text display, bit 1 the clock slot
+    // runs, bit 2 the wireless glyph shows (StatusBarLayout::clock/wifi). Readings, states and the
+    // profile never move them.
     uint8_t clockLayout_ = 0;
     uint32_t clockMode_ = RunModeCount, clockInk_ = 0; // The letter and the ink drawn.
     uint32_t toastUntil_ = 0;
+    lv_obj_t *adjustment_ = nullptr, *adjustmentTitle_ = nullptr, *adjustmentValue_ = nullptr;
+    uint32_t adjustmentUntil_ = 0;
+    bool adjustmentEditor_ = false;
     bool generatorOn_ = false;
     Notice notice_ = Notice::None;
     Tooltip noticeKind_ = Tooltip::Critical; // The kind of the notice on show.
     uint8_t tooltipsHidden_ = 0;
     bool usbConnected_ = false;
+    companion::Wireless wireless_ = companion::Wireless::Hidden; // The wireless glyph on show (Hidden: none).
     MeasurementMode mode_ = MeasurementMode::Oscilloscope;
     MenuContrast menuContrast_ = MenuContrast::Theme;
     ui::MenuPalette menuPalette_; // menuFrame's: every row, list and text of the menu on show.

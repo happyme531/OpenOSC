@@ -15,6 +15,7 @@ COMMON = [*I18N, "src/settings/theme_defaults.cpp", "src/settings/meter_appearan
           "src/acquisition/record_moments.cpp", "src/acquisition/record_readouts.cpp", "src/dsp/sample_moments.cpp",
           "src/acquisition/measurements.cpp", "src/acquisition/auto_setup.cpp", "src/acquisition/signal_band.cpp",
           "src/acquisition/tone_estimate.cpp", "src/acquisition/spectrum.cpp", "src/acquisition/spectrum_peak.cpp",
+          "src/acquisition/spectrum_thd.cpp",
           "src/generator/waveform.cpp",
           "src/platform/timer_plan.cpp", "src/measurement/dmm/session.cpp", "src/measurement/dmm/hold.cpp",
           "src/measurement/dmm/statistics.cpp", "src/measurement/dmm/function.cpp", "src/measurement/dmm/key_command.cpp",
@@ -26,6 +27,12 @@ COMMON = [*I18N, "src/settings/theme_defaults.cpp", "src/settings/meter_appearan
 RESULTS = ["src/decode/result.cpp"]
 
 
+def decoder(root):
+    """The decoder table and the protocol implementations its formatting can call."""
+    protocols = Path(root) / "src/decode/protocols"
+    return ["src/decode/settings.cpp", "src/decode/table_text.cpp", *sorted(protocols.glob("*.cpp"))]
+
+
 def ui(root):
     """Every source of src/ui's view directories, and the acquisition, decoder and calibration code they use."""
     root = Path(root)
@@ -33,8 +40,7 @@ def ui(root):
     for folder in ("scope", "components", "screens", "editors", "settings", "images"):
         sources += sorted((root / "src/ui" / folder).glob("*.cpp"))
     sources += ["src/acquisition/auto_setup_vertical.cpp", "src/acquisition/auto_setup_timing.cpp"]
-    # The decoder's panel, table and strip (CAN frames read by CanFdView); its result sets: RESULTS.
-    sources += ["src/decode/settings.cpp", "src/decode/table_text.cpp", "src/decode/protocols/can_fd_view.cpp"]
+    sources += decoder(root)
     sources += ["src/calibration/zero_calibration.cpp", "src/calibration/zero_sampler.cpp", "src/calibration/zero_profile.cpp",
                 "src/calibration/gain_calibration.cpp", "src/calibration/gain_profile.cpp", "src/calibration/channel_match.cpp",
                 "src/calibration/scope_calibration.cpp", "src/calibration/scope_scale.cpp", "src/calibration/data.cpp",

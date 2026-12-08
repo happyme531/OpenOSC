@@ -80,6 +80,69 @@ void test_close_characters_form_one_event() {
     TEST_ASSERT_EQUAL_HEX8(0xA3, result.pool(e.payload)[1]);
 }
 
+void test_grouped_nine_bit_characters_keep_their_own_intervals() {
+    Line line;
+    line.hold(1, 30);
+    line.character(0x155, 9, -1, 1);
+    line.hold(1, 2);
+    line.character(0x031, 9, -1, 1);
+    line.hold(1, 6);
+    line.character(0x1A3, 9, -1, 1);
+    line.hold(1, 40);
+    auto options = options8N1();
+    options.format.dataBits = 9;
+    decode(line, options);
+    TEST_ASSERT_EQUAL_UINT(1, result.count());
+    auto &e = result.event(0);
+    TEST_ASSERT_EQUAL_UINT8(3, e.count);
+    const uint8_t values[] = {0x55, 0x01, 0x31, 0x00, 0xA3, 0x01};
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(values, result.pool(e.payload), sizeof values);
+    // DecodeJob moves the event from the first settled sample to the record's coordinates.
+    e.first += 17; e.last += 17;
+    const uint32_t starts[] = {317, 447, 617};
+    for (unsigned i = 0; i < e.count; ++i) {
+        uint32_t first = 0, last = 0;
+        TEST_ASSERT_TRUE(result.uartCharacter(e, i, first, last));
+        TEST_ASSERT_EQUAL_UINT32(starts[i], first);
+        TEST_ASSERT_EQUAL_UINT32(starts[i] + 110, last);
+    }
+    uint32_t first = 0, last = 0;
+    TEST_ASSERT_FALSE(result.uartCharacter(e, e.count, first, last));
+}
+
+void test_uart_payload_can_reclaim_timing_storage() {
+    const auto stream = [](unsigned characters) {
+        Line line;
+        line.hold(1, 30);
+        for (unsigned i = 0; i < characters; ++i) line.character(i % 256, 8, -1, 1);
+        line.hold(1, 40);
+        return line;
+    };
+    decode(stream(1500), options8N1());
+    uint32_t first = 0, last = 0;
+    TEST_ASSERT_TRUE(result.uartCharacter(result.event(0), 1, first, last));
+    TEST_ASSERT_EQUAL_UINT32(400, first);
+    TEST_ASSERT_TRUE(result.uartCharacter(result.event(1), 254, first, last));
+    TEST_ASSERT_EQUAL_UINT32(51200, first);
+    // Group 2 stored every START before later payload grew into the lower part of its timing range.
+    const auto &overwritten = result.event(2);
+    TEST_ASSERT_EQUAL_UINT8(overwritten.count - 1, overwritten.uartStarts);
+    TEST_ASSERT_FALSE(result.uartCharacter(overwritten, 0, first, last));
+    TEST_ASSERT_FALSE(result.uartCharacter(overwritten, overwritten.count - 1, first, last));
+    TEST_ASSERT_FALSE(result.uartCharacter(result.event(result.count() - 1), 1, first, last));
+
+    decode(stream(ResultSet::Pool), options8N1());
+    unsigned stored = 0;
+    for (unsigned i = 0; i < result.count(); ++i) {
+        const auto &e = result.event(i);
+        TEST_ASSERT_FALSE(result.uartCharacter(e, 0, first, last));
+        for (unsigned j = 0; j < e.count; ++j)
+            TEST_ASSERT_EQUAL_HEX8(uint8_t(stored++), result.pool(e.payload)[j]);
+    }
+    TEST_ASSERT_EQUAL_UINT(ResultSet::Pool, stored);
+    TEST_ASSERT_EQUAL_UINT(0, result.lost());
+}
+
 void test_stop_bit_at_space_is_framing_error() {
     Line line;
     line.hold(1, 30);
@@ -141,6 +204,98 @@ void test_inverted_line() {
     TEST_ASSERT_EQUAL_HEX16(0, e.flags & (ErrorFlags | Ambiguous));
 }
 
+// Autobaud (BaudValidator): the hint says how many rates decoded cleanly, so a search with no sure
+// rate can tell the user why (DecodeJob::BaudSearch::Miss): none in this format, or more than one.
+BaudHint validate(const Line &line, const CharacterFormat &format) {
+    static BaudValidator validator;
+    TEST_ASSERT_TRUE(validator.begin(uint64_t(PointsPerBit) << 16, format, false, Fs));
+    const auto t = line.transitions();
+    validator.feed(t.data(), unsigned(t.size()));
+    validator.finish(uint32_t(line.levels.size()));
+    return validator.result();
+}
+Line characters(std::initializer_list<uint8_t> values) {
+    Line line;
+    line.hold(1, 30);
+    for (uint8_t v : values) { line.character(v, 8, -1, 1); line.hold(1, 2); }
+    line.hold(1, 30);
+    return line;
+}
+void test_autobaud_confirms_one_clean_rate() {
+    const auto hint = validate(characters({0x55, 0xA3, 0x4E, 0x0F, 0x71, 0x2C}), CharacterFormat{});
+    TEST_ASSERT_TRUE(hint.confirmed);
+    TEST_ASSERT_EQUAL_UINT8(1, hint.passing);
+    TEST_ASSERT_EQUAL_UINT32(100000, hint.baud);
+}
+void test_autobaud_wrong_format_passes_no_rate() {
+    // 8N1 characters of an even count of ones read as 8E1: the stop bit is taken for a wrong parity.
+    CharacterFormat even;
+    even.parity = Parity::Even;
+    const auto hint = validate(characters({0x55, 0x33, 0x0F, 0x3C, 0x5A, 0x66}), even);
+    TEST_ASSERT_FALSE(hint.confirmed);
+    TEST_ASSERT_EQUAL_UINT8(0, hint.passing);
+}
+void test_autobaud_estimator_needs_several_edges() {
+    BaudEstimator estimator;
+    const auto t = characters({0xFE}).transitions(); // Two edges: one interval, not eight.
+    estimator.feed(t.data(), unsigned(t.size()));
+    TEST_ASSERT_EQUAL_UINT64(0, estimator.pointsQ16());
+}
+// 8N1 characters sampled at `pointsPerBit` (fractional): a sample takes the bit it falls in.
+std::vector<Transition> sampled(std::initializer_list<uint8_t> values, double pointsPerBit) {
+    std::vector<uint8_t> bits(20, 1);
+    for (uint8_t v : values) {
+        bits.push_back(0);
+        for (unsigned i = 0; i < 8; ++i) bits.push_back((v >> i) & 1);
+        bits.push_back(1); bits.push_back(1);
+    }
+    bits.insert(bits.end(), 20, 1);
+    std::vector<Transition> out;
+    const auto samples = uint32_t(double(bits.size()) * pointsPerBit);
+    uint8_t last = 1;
+    for (uint32_t i = 1; i < samples; ++i) {
+        const uint8_t level = bits[size_t(double(i) / pointsPerBit)];
+        if (level != last) out.push_back({i, level, 0});
+        last = level;
+    }
+    return out;
+}
+BaudEstimator estimate(const std::vector<Transition> &t) {
+    BaudEstimator estimator;
+    estimator.feed(t.data(), unsigned(t.size()));
+    return estimator;
+}
+void test_autobaud_bits_under_two_points_are_undersampled() {
+    // Bits of 1.25 to 1.9 points: no candidate, and the edges say why (the sample rate).
+    for (double points : {1.25, 1.5, 1.9}) {
+        const auto estimator = estimate(sampled({0x55, 0xA3, 0x4E, 0x0F, 0x71, 0x2C, 0x55, 0x33}, points));
+        TEST_ASSERT_EQUAL_UINT64(0, estimator.pointsQ16());
+        TEST_ASSERT_TRUE(estimator.undersampled());
+    }
+}
+void test_autobaud_glitch_is_not_undersampled() {
+    // A one-point glitch on a line of 10 points a bit also leaves no candidate: the threshold's problem.
+    auto t = characters({0x55, 0xA3, 0x4E, 0x0F, 0x71, 0x2C}).transitions();
+    const size_t k = t.size() - 4; // Within the estimator's last Intervals.
+    const uint32_t at = t[k].index + 3;
+    t.insert(t.begin() + long(k) + 1, {Transition{at, uint8_t(t[k].level ^ 1), 0}, Transition{at + 1, t[k].level, 0}});
+    const auto estimator = estimate(t);
+    TEST_ASSERT_EQUAL_UINT64(0, estimator.pointsQ16());
+    TEST_ASSERT_FALSE(estimator.undersampled());
+}
+void test_autobaud_well_sampled_is_not_undersampled() {
+    const auto estimator = estimate(sampled({0x55, 0xA3, 0x4E, 0x0F, 0x71, 0x2C}, 4.0));
+    TEST_ASSERT_NOT_EQUAL(0, estimator.pointsQ16());
+    TEST_ASSERT_FALSE(estimator.undersampled());
+}
+void test_autobaud_two_characters_pass_no_rate() {
+    // Enough edges for a candidate, too few characters to confirm it: no clean rate (MinFrames).
+    const auto line = characters({0xA3, 0x4E});
+    TEST_ASSERT_NOT_EQUAL(0, estimate(line.transitions()).pointsQ16());
+    const auto hint = validate(line, CharacterFormat{});
+    TEST_ASSERT_FALSE(hint.confirmed);
+    TEST_ASSERT_EQUAL_UINT8(0, hint.passing);
+}
 void test_invalid_configuration_is_refused() {
     UartDecoder decoder;
     UartOptions o = options8N1();
@@ -155,10 +310,19 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_byte_0x55_8n1);
     RUN_TEST(test_close_characters_form_one_event);
+    RUN_TEST(test_grouped_nine_bit_characters_keep_their_own_intervals);
+    RUN_TEST(test_uart_payload_can_reclaim_timing_storage);
     RUN_TEST(test_stop_bit_at_space_is_framing_error);
     RUN_TEST(test_wrong_even_parity_is_flagged);
     RUN_TEST(test_line_held_at_space_is_a_break);
     RUN_TEST(test_inverted_line);
     RUN_TEST(test_invalid_configuration_is_refused);
+    RUN_TEST(test_autobaud_confirms_one_clean_rate);
+    RUN_TEST(test_autobaud_wrong_format_passes_no_rate);
+    RUN_TEST(test_autobaud_estimator_needs_several_edges);
+    RUN_TEST(test_autobaud_bits_under_two_points_are_undersampled);
+    RUN_TEST(test_autobaud_glitch_is_not_undersampled);
+    RUN_TEST(test_autobaud_well_sampled_is_not_undersampled);
+    RUN_TEST(test_autobaud_two_characters_pass_no_rate);
     return UNITY_END();
 }

@@ -59,6 +59,7 @@ bool stepMathScale(plot::MathView &view, const plot::Model &model, int direction
 }
 void ApplicationController::setScopeFocus(plot::Focus focus) {
     focus_ = focus;
+    if (focus != plot::Focus::Scale) scaleRepeat_.reset();
     if (focus != plot::Focus::Scale && focus != plot::Focus::Position) mathSelected_ = false;
     view_.waveform().cursorFocus(focus == plot::Focus::Cursor ? cursors_.line() : plot::CursorLine::None);
     view_.scopeContext(selectedChannel_, focus_, prefs_.panReverse != 0, mathSelected_);
@@ -110,6 +111,7 @@ void ApplicationController::moveCursor(uint32_t keys, uint32_t now, bool fine) {
     if (!cursors_.move(cursors, axis(keys, Keypad::Left, Keypad::Right), axis(keys, Keypad::Up, Keypad::Down), fine, view.width, view.height)) return;
     view_.waveform().cursorLines(cursors);
     queuePlotSave(now);
+    if (scopeAdjustmentsEnabled()) scopeCursorAdjustment(now);
 }
 void ApplicationController::resetPan(uint32_t now) {
     if (!view_.waveform().options().panPpb) return;
@@ -210,8 +212,10 @@ bool ApplicationController::viewFollows() const {
 void ApplicationController::moveTrace(uint32_t keys, uint32_t now, bool fine) {
     const bool held = data_.scopeHeld();
     if (held) beginHeldView();
-    auto request = data_.scopeRequest();
-    auto options = view_.waveform().options();
+    const auto &currentRequest = data_.scopeRequest();
+    const auto &currentOptions = view_.waveform().options();
+    auto request = currentRequest;
+    auto options = currentOptions;
     // "Move waveform": Right shows earlier samples (X-Y: the axis shift keeps its sign).
     int horizontal = axis(keys, Keypad::Left, Keypad::Right) * (prefs_.panReverse && options.mode != plot::Mode::XY ? -1 : 1);
     // A held key (S09): x1, x2, x4, x8, doubling every PanDoubling repeats; a new press or the other
@@ -230,11 +234,25 @@ void ApplicationController::moveTrace(uint32_t keys, uint32_t now, bool fine) {
         : plot::TraceMove::apply(request, options, mathSelected_ ? plot::MathView::TraceIndex : selectedChannel_,
                                  held, horizontal, axis(keys, Keypad::Up, Keypad::Down), fine,
                                  &model);
-    if (change.request && !applyEdited(request, now)) view_.notify(Tooltip::Unavailable, tr(TextId::MsgFinishDataTransferFirst), now);
+    const auto trace = [&](unsigned channel) {
+        return channel == plot::MathView::TraceIndex ? options.mathView.positionPermille != currentOptions.mathView.positionPermille
+             : options.channels[channel].positionPermille != currentOptions.channels[channel].positionPermille;
+    };
+    unsigned channel = mathSelected_ ? plot::MathView::TraceIndex : selectedChannel_;
+    if (options.mode == plot::Mode::XY)
+        channel = request.frontend.position[1] != currentRequest.frontend.position[1] || trace(1) ? 1 : 0;
+    const bool digitalMoved = trace(channel);
+    const bool analogMoved = channel < 2 && request.frontend.position[channel] != currentRequest.frontend.position[channel];
+    const bool panMoved = options.panPpb != currentOptions.panPpb;
+    const bool applied = !change.request || applyEdited(request, now);
+    if (!applied) view_.notify(Tooltip::Unavailable, tr(TextId::MsgFinishDataTransferFirst), now);
     if (change.view) {
         view_.waveform().configure(options);
         if (!held) queuePlotSave(now);
     }
+    if (!scopeAdjustmentsEnabled()) return;
+    if (digitalMoved || (analogMoved && applied)) scopePositionAdjustment(channel, options, held, now);
+    else if (panMoved) scopePanAdjustment(options.panPpb, now);
 }
 // Issue #123: the Trigger card's Left/Right set the pretrigger, the share of the next records before their
 // trigger, 0-100 %: a press 1 %, a held key 5 %. Right adds history before the trigger. Held (HOLD or a
@@ -258,7 +276,8 @@ void ApplicationController::movePretrigger(uint32_t arrows, uint32_t now, bool f
         view_.notify(Tooltip::Unavailable, tr(TextId::MsgFinishDataTransferFirst), now);
         return;
     }
-    notifyPretrigger(view_, unsigned(position), data_.scopeHeld(), now);
+    if (!scopeAdjustmentsEnabled() || !scopePretriggerAdjustment(unsigned(position), now))
+        notifyPretrigger(view_, unsigned(position), data_.scopeHeld(), now);
 }
 bool ApplicationController::holdKeys(uint32_t keys, uint32_t now) {
     if (!(keys & Keypad::HoldSave)) return false;
@@ -266,11 +285,11 @@ bool ApplicationController::holdKeys(uint32_t keys, uint32_t now) {
     else if (!data_.runScope() && uiReady_) view_.notify(Tooltip::Unavailable, tr(TextId::MsgCannotRunTheRecordIsInUse), now);
     return true;
 }
-void ApplicationController::scopeKeys(uint32_t keys, uint32_t now, bool fine) {
+void ApplicationController::scopeKeys(uint32_t keys, uint32_t now, bool fine, uint32_t repeated) {
     keys &= ~uint32_t(Keypad::AutoRange); // AUTO has strokes of its own (scopeAutoKeys).
     if (!keys) return;
     followShownChannel(); // Before any key acts on the selection.
-    constexpr uint32_t Arrows = Keypad::Up | Keypad::Down | Keypad::Left | Keypad::Right;
+    constexpr uint32_t Arrows = ScopeScaleRepeat::Arrows;
     if (autoBusy()) {
         // F4 cancels Auto Setup, HOLD cancels it back to a held record; a Scale arrow cancels it and its
         // V/div or time/div step follows once the starting acquisition is back (finishAutoStep).
@@ -345,19 +364,27 @@ void ApplicationController::scopeKeys(uint32_t keys, uint32_t now, bool fine) {
         }
         if (!applyEdited(request, now, intent)) { view_.notify(Tooltip::Unavailable, tr(TextId::MsgFinishDataTransferFirst), now); return; }
         if (request.trigger.comparatorLevel() == (delta > 0 ? bounds.high : bounds.low)) pulseTriggerLimit(now);
+        if (scopeAdjustmentsEnabled())
+            scopeTriggerAdjustment(unsigned(request.trigger.channel), request.trigger.comparatorLevel(), now);
         return;
     }
     if (focus_ == plot::Focus::Trigger) { movePretrigger(arrows, now, fine); return; } // F2 keeps the pan (issue #123).
     if (focus_ == plot::Focus::Position) { moveTrace(arrows, now, fine); return; }
-    scaleKeys(arrows, now);
+    scaleKeys(arrows, now, repeated);
 }
 // F1: Up/Down the selected channel's V/div, Left/Right the time/div, one standard step each, in RUN
 // and HOLD alike. A held record cannot be re-acquired: they stage the next capture (no relay
 // switches, no new arm; RUN applies them) and the record is shown at them (followNextCapture,
 // issues #7, #93). Map the V/div and time/div arrows here, including raw keys replayed after Auto Setup.
+// Pace held scale arrows to about two steps per second (issue #280).
 // The held FFT uses the original Left/Right keys to zoom its bins.
-void ApplicationController::scaleKeys(uint32_t keys, uint32_t now) {
+void ApplicationController::scaleKeys(uint32_t keys, uint32_t now, uint32_t repeated) {
     const bool held = data_.scopeHeld();
+    const bool heldFft = held && view_.waveform().options().mode == plot::Mode::Spectrum;
+    const uint32_t fftZoom = heldFft ? keys & (Keypad::Left | Keypad::Right) : 0;
+    const uint32_t scale = keys & ~fftZoom;
+    keys = fftZoom | scaleRepeat_.filter(scale & ~repeated, scale & repeated, now);
+    if (!keys) return;
     uint32_t steps = scaleSteps(keys, prefs_.scope.keys.invertScale);
     if (mathSelected_ && (steps & (Keypad::Up | Keypad::Down))) {
         auto &waveform = view_.waveform();
@@ -367,21 +394,24 @@ void ApplicationController::scaleKeys(uint32_t keys, uint32_t now) {
             waveform.configure(options);
             if (!held) queuePlotSave(now);
             dataRefresh_ = true;
+            if (scopeAdjustmentsEnabled()) scopeMathScaleAdjustment(options.mathView, now);
         }
         steps &= ~uint32_t(Keypad::Up | Keypad::Down);
         if (!steps) return;
     }
-    if (held && view_.waveform().options().mode == plot::Mode::Spectrum && (keys & (Keypad::Left | Keypad::Right))) {
+    if (fftZoom) {
         beginHeldView();
         auto view = view_.waveform().options();
         view.zoomOut = 1; // Zooming FFT bins uses its own 1x base.
-        if (keys & Keypad::Right) view.zoom = std::min<uint16_t>(plot::Options::MaximumZoom, view.zoom * 2);
-        if ((keys & Keypad::Left) && view.zoom > 1) view.zoom /= 2;
+        if (fftZoom & Keypad::Right) view.zoom = std::min<uint16_t>(plot::Options::MaximumZoom, view.zoom * 2);
+        if ((fftZoom & Keypad::Left) && view.zoom > 1) view.zoom /= 2;
         view_.waveform().configure(view);
         steps &= ~uint32_t(Keypad::Left | Keypad::Right);
     }
     auto request = data_.scopeRequest();
     auto &range = request.frontend.range[selectedChannel_];
+    const auto previousRange = range;
+    const auto previousTimebase = request.timebaseNs;
     if ((steps & Keypad::Up) && range + 1u < scope::VoltageRanges::Count) ++range; // Ranges ascend with V/div; the factory's Up is range + 1.
     if ((steps & Keypad::Down) && range) --range;
     stepTimebase(request, steps);
@@ -395,11 +425,22 @@ void ApplicationController::scaleKeys(uint32_t keys, uint32_t now) {
         return;
     }
     if (held) followNextCapture();
+    if (!scopeAdjustmentsEnabled()) return;
+    const auto &active = data_.scopeRequest();
+    const auto activeRange = active.frontend.range[selectedChannel_];
+    if (activeRange != previousRange) {
+        const double scale = scope::VoltageRanges::millivolts(activeRange) / 1000.0 *
+                             active.probeNumerator[selectedChannel_] / active.probeDenominator[selectedChannel_];
+        scopeAdjustment(tr(TextId::ScalePerDivision), scale, "V", now, "/div", selectedChannel_);
+    } else if (active.timebaseNs != previousTimebase) {
+        scopeAdjustment(tr(TextId::TimePerDivision), active.timebaseNs / 1e9, "s", now, "/div");
+    }
 }
 void ApplicationController::finishAutoStep(uint32_t now) {
     const uint32_t keys = autoStep_;
     autoStep_ = 0; // Once, whatever it does.
-    if (keys && uiReady_ && !remote_ && state_.mode == MeasurementMode::Oscilloscope && !autoBusy()) scaleKeys(keys, now);
+    if (keys && uiReady_ && !remote_ && state_.mode == MeasurementMode::Oscilloscope && !autoBusy())
+        scaleKeys(keys, now, 0); // The first scale step after restoring the capture.
 }
 bool ApplicationController::scopeScreen() const {
     return uiReady_ && !remote_ && !recoveryPending_ && shutdown_ == Shutdown::None && state_.mode == MeasurementMode::Oscilloscope &&

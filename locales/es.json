@@ -178,6 +178,7 @@
             "short": "Izquierda en menús"
         },
         "settings_swap_ch1_ch2": "Intercambiar CH1/CH2",
+        "settings_adjustment_popups": {"full": "Ventanas emergentes de ajuste", "short": "Emergentes de ajuste"},
         "settings_scope_shortcuts": {
             "full": "Atajos del osciloscopio",
             "short": "Atajos osciloscopio"
@@ -195,6 +196,11 @@
         },
         "settings_dmm_remember_function": "DMM: recordar función",
         "settings_auto_key": "Tecla AUTO",
+        "settings_auto_offset": {
+            "full": "Desplazamiento vertical AUTO",
+            "short": "Despl. vertical AUTO"
+        },
+        "auto_offset_keep_zero": "Mantener 0 V",
         "settings_f2_hold": "F2 mantenida",
         "settings_f4_hold": "F4 mantenida",
         "settings_keep_scope_zoom": "Conservar zoom",
@@ -247,6 +253,7 @@
         },
         "settings_about": "Acerca de",
         "settings_storage": "Almacenamiento",
+        "settings_memory": "Memoria",
         "settings_performance": "Rendimiento",
         "settings_power": "Energía",
         "settings_restore_settings": {
@@ -290,6 +297,10 @@
         "settings_generator_at_startup": {
             "full": "Generador al arrancar",
             "short": "Generador inicio"
+        },
+        "settings_generator_reference": {
+            "full": "Referencia de 1 kHz",
+            "short": "Referencia 1 kHz"
         },
         "settings_battery_gain": {
             "full": "Ganancia de batería",
@@ -394,6 +405,7 @@
         },
         "page_about": "ACERCA DE",
         "page_storage": "ALMACENAMIENTO",
+        "page_memory": "MEMORIA",
         "settings_language": "Idioma / Language",
         "settings_path": "Ajustes",
         "contrast_theme": "Tema",
@@ -503,6 +515,26 @@
         "storage_free_failed": "Espacio libre no disponible ({code})",
         "storage_full": "Almacenamiento lleno",
         "storage_free": "Libre: {size} KiB",
+        "memory_static": {
+            "full": "Estática, KiB",
+            "short": "KiB"
+        },
+        "memory_used": "Usada",
+        "memory_free": "Libre",
+        "memory_size": "Total",
+        "memory_gui_heap": {
+            "full": "Heap de GUI",
+            "short": "Heap"
+        },
+        "memory_heap_detail": {
+            "full": "Pico {peak}, mayor bloque libre {block}",
+            "short": "Pico {peak}, bloque máx. {block}",
+            "compact": "Pico {peak}, bloque {block}"
+        },
+        "memory_note": {
+            "full": "Lo libre de {stack} es para la pila; el heap de GUI está en {heap}",
+            "short": "{stack} libre: pila; heap en {heap}"
+        },
         "gain_probe_ratio": "{numerator}:{denominator} (entrada CH{channel})",
         "gain_no_factory_scale": {
             "full": "Sin escala de fábrica",
@@ -646,9 +678,14 @@
         "msg_no_record_to_zoom": "Ningún registro para ampliar",
         "msg_maximum_zoom": "Zoom máximo",
         "msg_minimum_zoom": "Zoom mínimo",
-        "msg_detect_baud_decoder_busy": "Detectar baudios: decodificador ocupado",
-        "msg_detect_baud_needs_hold_the_record_to": "Detectar baudios requiere HOLD (el registro a medir)",
+        "msg_detect_baud_decoder_busy": "Detectar baudios: decodificador ocupado\nEspere a que termine y pulse MENU de nuevo",
+        "msg_detect_baud_needs_hold_the_record_to": "Detectar baudios requiere un registro retenido\nCapture algunos caracteres, pulse HOLD y luego MENU",
         "msg_detect_baud_check_the_source_and_scale": "Detectar baudios: revise la fuente y la escala",
+        "msg_detect_baud_cannot_measure": "Detectar baudios no puede medir\n{reason}",
+        "msg_detect_baud_few_edges": "Sin velocidad: muy pocos flancos limpios\nCapture más caracteres o revise el umbral",
+        "msg_detect_baud_bits_too_short": "Sin velocidad: bits demasiado cortos para muestrear\nAumente la frecuencia de muestreo, luego HOLD y MENU",
+        "msg_detect_baud_no_clean_rate": "Ninguna velocidad decodifica sin errores\nRevise bits de datos, paridad y bits de parada, o capture más caracteres",
+        "msg_detect_baud_two_rates": "Dos velocidades encajan con este registro\nCapture otros caracteres o fije los baudios a mano",
         "msg_raw_unavailable_jump_needs_the_decoded_record": "RAW NO DISPONIBLE: Saltar requiere retener el registro decodificado",
         "msg_cannot_retain_hold_frame_release_usb_waveform": "No se puede retener la trama HOLD: libere la forma de onda USB",
         "msg_auto_setup": "Autoajuste...",
@@ -817,7 +854,6 @@
         "msg_wireless_module": "MÓDULO INALÁMBRICO",
         "msg_wi_fi_networks": "REDES WI-FI",
         "msg_wi_fi_password": "CONTRASEÑA WI-FI",
-        "msg_choose_and_add_each_character": "Elija y añada cada carácter",
         "msg_scanning": "Buscando...",
         "msg_select_a_network": "Seleccione una red",
         "msg_disconnect_swd_debugger_before_enabling": "Desconecte el depurador SWD antes de activar",
@@ -1395,6 +1431,7 @@
             "short": "Unidades temp."
         },
         "meter_serial": "Serie 115200",
+        "meter_diode_tones": "Tonos de diodo",
         "meter_primary": "Principal",
         "meter_trend": "Tendencia",
         "trend_now": "Ahora",
@@ -1445,6 +1482,12 @@
         "hold_notice_stable": "HOLD: espera una lectura estable",
         "hold_notice_auto": "HOLD auto omite valores casi cero en V/A/F",
         "hold_notice_instant": "HOLD: la lectura al pulsar la tecla",
+        "voltage_warning_row": "Aviso de tensión",
+        "voltage_warning_title": "AVISO DE TENSIÓN",
+        "voltage_warning_dc": "Umbral DC",
+        "voltage_warning_ac": "Umbral AC",
+        "voltage_warning_color": "Color de lectura",
+        "voltage_warning_notice": "Señal de peligro desde el umbral",
         "dmm_command_function": "función",
         "dmm_command_key": "tecla",
         "dmm_command_range": "rango",
@@ -1495,18 +1538,10 @@
         "zero_restore_failed": "hecho; captura no restaurada: RUN o reinicie",
         "calibration_outcome": "{name}: {outcome}",
         "calibration_key": "Calibración",
-        "match_check_tones": {
-            "full": "Tonos de prueba",
-            "short": "Tonos"
-        },
-        "match_median_improvement": {
-            "full": "Mejora mediana",
-            "short": "Mejora med."
-        },
         "match_reference": "Referencia",
-        "match_passed": "{count} superadas",
+        "match_reference_frequency": "Frecuencia de referencia",
+        "match_sine_error_limit": "Error del seno / límite",
         "match_fit_step": "Ajuste {step}/{steps}",
-        "match_check_step": "Prueba {step}/{steps}",
         "interleave_offset_saved_at": "Offset de intercalado {offset} guardado ({mhz} MHz)",
         "interleave_not_quiet": "Entrada con ruido ({spread} códigos): conecte CH1 a masa",
         "interleave_clipped": {
@@ -1680,7 +1715,9 @@
             "full": "Sincronizar hora",
             "short": "Sincr. hora"
         },
+        "companion_time_zone": "Zona horaria",
         "companion_utc": "UTC",
+        "companion_local_time": "Hora local",
         "companion_network": "Red",
         "companion_address": "Dirección IPv4",
         "companion_ap_password": {
@@ -1692,20 +1729,22 @@
             "full": "Modo de desarrollo",
             "short": "Modo desarrollo"
         },
-        "companion_character": "Carácter",
-        "companion_add_character": {
-            "full": "Añadir carácter",
-            "short": "Añadir"
-        },
         "companion_delete_last": {
             "full": "Borrar el último",
             "short": "Borrar último"
         },
         "companion_connect": "Conectar",
+        "companion_space": "Espacio",
         "companion_secured": "Protegida",
         "companion_open": "Abierta",
+        "companion_wifi_signal": "RSSI Wi-Fi",
+        "companion_ap_signal": "RSSI más débil",
+        "companion_ble_signal": "RSSI BLE",
+        "companion_signal_good": "Buena",
+        "companion_signal_fair": "Regular",
+        "companion_signal_weak": "Débil",
+        "companion_signal_value": "{signal} dBm ({quality})",
         "companion_network_signal": "{security} {signal} dBm",
-        "companion_characters": "{count} caract.",
         "companion_starting": "Iniciando",
         "companion_stopping": "Deteniendo",
         "companion_no_reply": "Sin respuesta",
@@ -1785,6 +1824,7 @@
         "boot_guard_not_confirmed_saved": "Arranque a 360 MHz sin confirmar; modo de reloj fijado a 200 MHz",
         "pretrigger_value": "Predisparo {value}",
         "pretrigger_for_run": "Predisparo {value} para RUN",
+        "adjustment_for_run": "{parameter} para RUN",
         "pretrigger_at_maximum": "Predisparo al 100%",
         "pretrigger_at_minimum": "Predisparo al 0%",
         "midpoint_needs_capture": "50% requiere una captura de canal completa",
@@ -2061,6 +2101,7 @@
             "short": "FFT vel. completa"
         },
         "controls_fft_averages": "Promedios FFT",
+        "controls_fft_thd": "THD",
         "controls_counter_source": "Contador",
         "controls_counter_average": {
             "full": "Lecturas promediadas",
@@ -2263,6 +2304,8 @@
             "full": "Orden de bits",
             "short": "Orden bits"
         },
+        "decoder_dshot_bidirectional": "Bidireccional",
+        "decoder_dshot_normal": "Unidireccional",
         "decoder_idle_level": {
             "full": "Nivel de reposo",
             "short": "Nivel reposo"
@@ -2410,6 +2453,7 @@
             "short": "Otra vez a GND"
         },
         "gain_ground": "Masa",
+        "gain_reference_voltage": "Tensión de referencia",
         "gain_reference_applied": {
             "full": "Referencia aplicada",
             "short": "Ref. aplicada"

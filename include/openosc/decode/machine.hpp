@@ -4,9 +4,13 @@
 #include "openosc/decode/protocols/i2c.hpp"
 #include "openosc/decode/protocols/ir.hpp"
 #include "openosc/decode/protocols/lin.hpp"
+#include "openosc/decode/protocols/mavlink.hpp"
 #include "openosc/decode/protocols/onewire.hpp"
 #include "openosc/decode/protocols/modbus.hpp"
 #include "openosc/decode/protocols/mdio.hpp"
+#include "openosc/decode/protocols/sbus.hpp"
+#include "openosc/decode/protocols/crsf.hpp"
+#include "openosc/decode/protocols/dshot.hpp"
 #include "openosc/decode/protocols/spi.hpp"
 #include "openosc/decode/protocols/uart.hpp"
 #include "openosc/decode/protocols/ws2812.hpp"
@@ -58,6 +62,10 @@ private:
         protocols::Ws2812Decoder ws2812;
         protocols::IrDecoder ir;
         protocols::MdioDecoder mdio;
+        protocols::MavlinkDecoder mavlink;
+        protocols::SbusDecoder sbus;
+        protocols::CrsfDecoder crsf;
+        protocols::DshotDecoder dshot;
         Storage() {}
     };
     alignas(Storage) unsigned char storage_[sizeof(Storage)];

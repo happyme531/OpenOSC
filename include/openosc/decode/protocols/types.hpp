@@ -32,8 +32,19 @@ enum Kind : uint8_t {
     IrNecFrame = 0xA0,   // NEC: leader .. tail burst: address and command (field), the bytes as sent.
     IrNecRepeat = 0xA1,  // NEC repeat frame: leader, 2.25 ms, a burst.
     IrFragment = 0xA2,   // Bursts before the record's first leader (Cut) or between frames (Framing).
+    IrRc5Frame = 0xA3,   // RC-5: S1 .. the 14th bit: address, command, toggle (field), address and command.
+    IrRc6Frame = 0xA4,   // RC-6: leader .. the last data bit: address, command, toggle, mode (field), the data.
     MdioFrame = 0xB0,    // Start .. the 16th data bit: PHY, register, op code (field), the data word.
     MdioFragment = 0xB1, // Bits before the record's first idle bit (Cut).
+    MavlinkFrame = 0xC0, // STX .. the last CRC (or signature) byte: msgid (field), SYSID/COMPID/SEQ (aux), payload.
+    MavlinkFragment = 0xC1, // Bytes before the record's first STX, or between frames (Cut).
+    SbusFrame = 0xD0,    // 0x0F .. the 25th byte: the flags (field), 16 channels of 11 bits (Words16 payload).
+    SbusFragment = 0xD1, // Bytes before the record's first 0x0F start byte, or a bad frame's resync (Cut).
+    CrsfFrame = 0xE0,    // address .. CRC: type and address (field), the payload bytes; CRC-8/DVB-S2 checked.
+    CrsfFragment = 0xE1, // Bytes before the record's first address byte, or a bad frame's resync (Cut).
+    DshotFrame = 0xF0,   // 16 bits: throttle, telemetry request and 4-bit CRC (field); the bit period (aux).
+    DshotFragment = 0xF1, // An incomplete run of fewer than 16 bits before an idle gap (Cut).
+    DshotTelemetry = 0xF2, // Bidirectional DShot eRPM reply: the 12-bit value (field), the period in us (aux).
 };
 constexpr unsigned protocolOf(uint8_t kind) { return kind >> 4; }
 // DecodeEvent::flags above the base ones (Open 0, Cut 1, Continued 2, Glitch 3). One bit may name a
@@ -132,6 +143,13 @@ public:
     // `count`. With neither, no payload. False: the unit was lost.
     bool block(ResultSet &result, const DecodeEvent &header, const uint8_t *bytes, unsigned count,
                const uint8_t *trailer, unsigned trailerBytes);
+    // Ends the open unit as a bare unit of `kind` (a frame found false after its start): no elements,
+    // field 0, only the group kept in aux, `flags` added, its end at `last`. Its stored elements stay in
+    // the pool unreferenced. False when nothing is stored for it (the storage ran out) or it was segmented.
+    bool recast(ResultSet &result, uint8_t kind, uint32_t last, uint16_t flags);
+    // The pool offset of the open unit's elements (0xFFFF: none stored) and how many are stored.
+    uint16_t storedAt(const ResultSet &result) const;
+    unsigned stored(const ResultSet &result) const;
     unsigned elements() const { return total_; } // Elements of the open unit, all segments.
     uint32_t dropped() const { return dropped_; }
     bool exhausted() const { return exhausted_; }

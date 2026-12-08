@@ -16,7 +16,7 @@ session even when the capability query is sent over Wi-Fi.
 `DATA` and `CAL` are semicolon-separated lists. Data kinds include `WAVE`,
 `ENV`, `VIEW`, `MEAS`, `SPEC`, `BODE`, and `DEC`. `CONT`, `MENU`, `LOOKS`,
 and `BODECTL` advertise the menu, action, appearance, and Bode control commands.
-Zero and gain calibration are listed on both models. `INT` is listed on the ZT703S.
+Both models list `INT` for interleave offset calibration alongside `ZERO` and `GAIN`.
 Clients should ignore keys and kinds they do not recognize.
 
 ## Menu controls
@@ -58,6 +58,12 @@ waveform block keeps its announced length and queues `-230`.
 For example, `SYST:SET "display.brightness",65` adjusts the backlight and
 `SYST:SET:KEYS? "display.language"` lists languages supported by this build.
 
+**Settings → Device → Power → 1 kHz reference** controls the automatic probe compensation signal
+while the scope is active and the manual generator output is off. The default is enabled, including
+for settings saved before this option was added. The instrument saves the choice during a normal
+shutdown or restart. Set `SYST:SET "generator.reference_output",OFF` to disable it. `OUTP ON` still
+drives the waveform selected in the generator.
+
 Changing `display.language` is available from the measurement screen or
 Settings. It returns `-221` while an instrument panel such as Channel is open.
 Changes to capture settings also return `-221` while a field is being edited
@@ -89,6 +95,14 @@ FFT → FFT averages**, or use `DISP:CONT FFTAVERAGE`. The selected count is sto
 as `plot.fft.averages` in the theme when averaging is on. Changes to the FFT input
 or view restart the mean. Repainting a held frame leaves the count unchanged.
 
+Enable **Analyze → Display → FFT → THD**, or send `DISP:CONT FFTTHD,1` to show
+the harmonic distortion of a resolved tone in **FFT** and **Y-T+FFT**. The
+readout gives the percentage and the measured range, from H2 through at most
+H5. It shows `THD --` when the displayed spectrum cannot support a reliable
+estimate. The option defaults to Off and is stored as `plot.fft.thd` in the
+theme when enabled. The readout follows the FFT window and averaging settings.
+With the Rectangular window, THD requires the fundamental to fall on an FFT bin.
+
 The Bode flags use the same bits as the CSV.
 The gain is valid when `flags & 0x3F7` is zero. Phase additionally requires
 `flags & 0x08` to be zero. Bit `0x400` marks an average with fewer valid records
@@ -113,7 +127,7 @@ calibration. `*OPC?` waits for zero and interleave calibration. When gain calibr
 | `SYST:CAL:GAIN <ch>,<V/div>,<V>` | Gain of one range: channel 1 or 2, the V/div at the input (20 mV to 10 V, the probe not included) and the reference at the probe tip (up to 400 V; units such as `mV` accepted). `-221` without a factory calibration. The span must be 40 to 110 codes (`-222`). It measures the grounded tip first, then waits (`WAIT`). |
 | `SYST:CAL:GAIN:PROC` | `WAIT`: the reference is on the tip, measure it (then `REVIEW` with the proposed gain). `RETRY`: the ground reading was refused, measure the ground again. `-221` in any other step. |
 | `SYST:CAL:GAIN:SAVE` | Keep the reviewed gain (`REVIEW` only, else `-221`). `SYST:CAL:ABOR` drops it. |
-| `SYST:CAL:INT` | ZT703S interleave offset of the clock that runs: CH1 grounded, alone and interleaving, trigger Auto. |
+| `SYST:CAL:INT` | Measure interleave offset with CH1 grounded and interleaving in RUN, CH2 off, and Auto trigger. ZT706S measures at 280 MHz and saves a single service offset. ZT703S saves an offset for the current timing. |
 | `SYST:CAL:ABOR` | Cancels a running calibration; nothing running, or only its restore of the settings left: no effect. |
 | `SYST:CAL:STAT?` | `kind,state,result,percent,run[,a,b,c]` for the last calibration started, also from the menu (`NONE` since power-on). `run` counts the calibrations begun since power-on (also a zero the meter refused itself, which then shows its reason): a client compares it with the value before its start to tell its run from the last one. `kind`: `NONE`, `HZERO`, `SZERO`, `GAIN`, `INT`. `state`: `IDLE`, `RUN`, or for a gain `WAIT`, `REVIEW` and `RETRY`. `result` while running: `RUN`; for zero and gain then `COMPLETE`, `BUSY` (refused: another operation), `CANCELLED`, `INPUT` (the input was not as asked), `UNCALIBRATED`, `TIMEOUT`, `IO`, `HARDWARE`, `RESTORE`, `SHADOWED` (hardware zero in force: software zero refused); for `INT` `MEASURED`, `NOTQUIET`, `RANGE`, `TIMEOUT`, `INTERRUPTED`, `CANCELLED`, `SAVE`, `CLIPPED`. Gain in `REVIEW` or `COMPLETE` adds the proposed gain, the gain in force before and the span in codes; `INT` `MEASURED` or `NOTQUIET` adds the offset and spread in codes and the core clock in MHz. |
 
@@ -140,10 +154,11 @@ the number of buckets in type 1. The bytes use the same vertical scaling
 and offset as the existing `WAV:DATA?` byte format. The last bucket may
 contain fewer samples.
 
-In RUN, each frame or envelope query waits for a fresh acquisition.
-Set the host read timeout above one second plus the configured record
-duration, up to 201 seconds on the slowest acquisition. If no new record
-arrives in that time, the reply is `NAN` and the error queue reports `-230`.
+In RUN, each frame, preview or envelope query waits for a fresh acquisition.
+The instrument allows one second plus the configured record duration and the
+larger of one second or a quarter of that duration. Set the host read timeout
+above this limit, which can reach 251 seconds at the slowest timebase.
+If no new record arrives in time, the reply is `NAN` and the error queue reports `-230`.
 In HOLD or after a completed Single, each query returns the held record.
 
 `WAV:VIEW?` prepares the min/max pairs in a small buffer and releases the source record
@@ -153,6 +168,8 @@ waveform settings in place. The record is released after staging, so use `WAV:FR
 read measurements or raw samples tied to the frame just received. A preview uses the
 workspace shared with `WAV:MEAS?`, and a busy workspace yields `NAN` with `-200`.
 
+## Wireless Module commands
+
 `SYST:WIRE:STAT?` reports the GPIO link to the Wireless Module. The comma-separated fields
 are baud (0 when the link is off), transactions, accepted replies,
 missing replies, interrupted transactions, DMA faults, stream requests, stream output
@@ -160,6 +177,20 @@ bytes, legacy exchange output bytes, SCPI input bytes, speed fallbacks, full req
 retries, aborted SCPI sessions, requests missing from the module's reply cache,
 streams saved for retry after a rate change, and confirmations requested at 500 kbaud before replay.
 Counters accumulate since the instrument started.
+
+`SYST:WIRE:BUZZ <frequency_hz>,<duration_ms>[,<frequency_hz>,<duration_ms>...]` queues a melody on GPIO1 of a supported Wireless Module. An active link is required. Each melody contains up to 16 notes or rests. Frequencies are integers from 100 to 8000 Hz, with `0` for a rest. Durations are integers from 10 to 5000 ms. A new melody replaces the current one, and `SYST:WIRE:BUZZ:STOP` stops it.
+
+`SYST:WIRE:BUZZ?` returns `available,playing` as two `0` or `1` values from the latest link status. A rest and a held diode-test tone both count as playback. Automatic playback can resume after `SYST:WIRE:BUZZ:STOP` while the probes stay shorted. The instrument returns `0,0` when the link is off or the module firmware lacks buzzer support.
+
+```text
+SYST:WIRE:BUZZ 440,180,0,60,659,220,880,380
+```
+
+`SYST:WIRE:RSSI?` returns the latest Wi-Fi and BLE receive levels in dBm, then the number of
+clients associated with the module in Access Point mode. In Station mode the Wi-Fi level is
+from the joined access point. In Access Point mode it is the weakest measured client.
+An unavailable level reads `NAN`. With the Wireless Module link off or unavailable,
+the reply is `NAN,NAN,0`. The client count is `0` outside Access Point mode.
 
 ## Grouped scope queries
 
@@ -193,6 +224,12 @@ already off is always accepted.
 An unknown `DMM:` command answers `-113`. Use `DMM:AUTO` for the DMM's automatic range and
 `AUToscale` for the scope's Auto Setup. In the scope profile `AUTO` is the short form of
 `AUToscale`. In the DMM profile it selects the DMM's automatic range, as it always has.
+
+By default, scope Auto Setup can move each channel's vertical 0 V reference to centre its waveform.
+`SYST:SET "scope.keys.keep_offset",ON` keeps the vertical 0 V position set for each channel while Auto Setup
+chooses V/div and time/div. This is **Keep 0 V** under **Settings → Display → Scope shortcuts →
+AUTO vertical offset**. Use `OFF` to restore the default **Auto** behaviour.
+With 0 V at or beyond a grid edge, part of a waveform may stay outside the visible plot.
 
 The profile is the one in force when parallel mode turns on. `*IDN?` keeps that identity
 (`DS1052` or `XDM1041`), and the unprefixed commands keep following it. A new session on
@@ -245,6 +282,27 @@ record and must not begin more than 0.5 s after it, so a held record of an earli
 `NAN`. `CNT?` marks a count that is not Clean (Filtered or Unverified) or that ended more than
 0.5 s before the record. `duty_pct` never comes from the count. With the setting Off, the reply
 never contains `CNT`.
+
+## Multimeter voltage warning
+
+| Command | Units and choices |
+| --- | --- |
+| `SYST:DMM:CONT[?] WARNING` | `0` Off, `1` On |
+| `SYST:DMM:CONT[?] WARNDC` | DC threshold in V, 10 to 250 |
+| `SYST:DMM:CONT[?] WARNAC` | AC threshold in V, 10 to 250 |
+| `SYST:DMM:CONT[?] WARNCOLOR` | `0` Default, then the 16 named colors (`SYST:DMM:CONT:OPT? WARNCOLOR`) |
+
+These set the same values as **Measurement → Voltage warning**. The warning is enabled by
+default at 60 V DC and 30 V AC. In V DC or V AC, the yellow triangle appears when the magnitude
+reaches the threshold and clears below 95% of that threshold. OpenOSC HOLD and REL still use
+the live, absolute reading for the warning. An overload or the meter's own HOLD also shows the
+triangle in V and mV, as does the meter's own REL in V. A blank reading in the same function or
+a stale link retains the previous warning. The triangle keeps its colors in every theme. **Reading
+color** also changes the digits and their unit while the warning is active. **Default** uses the
+colors from the current appearance.
+
+The warning depends on the selected measurement function and data reported by the meter. Use a
+suitable measurement procedure to verify the absence of voltage.
 
 ## Multimeter temperature
 
@@ -370,10 +428,16 @@ can restart the decoder's LED count while the strip is still shifting data.
 Use at least 20 MS/s to distinguish valid high pulses at any sampling phase.
 
 The IR remote decoder reports `IR`,
-the CSV protocol name `ir` and the event kinds `ir_nec_frame`, `ir_nec_repeat` and
-`ir_fragment`. The full NEC address is in `id_hex`, its width is in `id_bits`,
-and the four bytes as sent are in `data_hex`.
-Capture the idle-high output of an IR receiver module at 10 kS/s or more.
+the CSV protocol name `ir` and the event kinds `ir_nec_frame`, `ir_nec_repeat`,
+`ir_rc5_frame`, `ir_rc6_frame` and `ir_fragment`. The full NEC address is in `id_hex`, its width is in `id_bits`,
+and the four bytes as sent are in `data_hex`. An RC-5 frame has its address in
+`id_hex` and its address and command in `data_hex`, and so has an RC-6 frame of mode 0.
+An RC-6 frame of another mode stores its data as bytes in `data_hex` and its
+bit count in the seven low bits of `aux_hex`. The RC-6 Detail view shows the
+toggle from the frame header. Microsoft MCE remotes put their toggle in the
+data instead.
+Capture the idle-high output of an IR receiver module at 10 kS/s or more; RC-6 has the
+shortest bursts (444 us) and is read more reliably at 20 kS/s or more.
 
 MDIO reports `MDIO`, the CSV
 protocol name `mdio` and the event kinds `mdio_frame` and `mdio_fragment`: the PHY
@@ -381,6 +445,21 @@ address is in `id_hex`, read or write in `rw`, the data word in `data_hex`, and 
 read `ack` or `no_response` in `ack`. `DEC:UART:SOUR` chooses MDC's channel.
 MDIO uses the other channel. Frames carry `?` until the decoder sees a full
 32-bit preamble. Clause 45 fields are displayed by position.
+
+The single-ended serial and motor-signal decoders report these CSV events.
+
+| Protocol | Event kinds | Frame fields |
+| --- | --- | --- |
+| MAVLink v1/v2 | `mavlink_frame`, `mavlink_fragment` | Message ID in `id_hex`, payload bytes in `data_hex`. The CRC is checked for messages with a known CRC seed. |
+| SBUS | `sbus_frame`, `sbus_fragment` | Up to 16 channel values in `data_hex`, each written as four hexadecimal digits. |
+| CRSF | `crsf_frame`, `crsf_fragment` | Frame type in `id_hex`, payload bytes in `data_hex`, CRC-8 result in `crc_state`. |
+| DShot | `dshot_frame`, `dshot_fragment`, `dshot_telemetry` | The 11-bit command value or 12-bit telemetry value in `id_hex`. |
+
+MAVLink uses the shared UART baud rate and polarity with fixed 8N1 framing.
+CRSF uses 420 kbaud, fixed 8N1 framing and the shared UART polarity.
+SBUS uses 100 kbaud and 8E2. Use `DEC:SBUS:POL` to choose the signal's idle level.
+DShot detects the bit rate from the capture. Select bidirectional mode to
+decode the ESC's telemetry replies.
 
 A `DEC:RES?` status of `ac_coupled` means a required DC-coupled input for RS-485,
 DMX512 or Modbus RTU is AC coupled.
@@ -396,7 +475,7 @@ was being edited on the instrument at that moment, the edit is discarded.
 
 | Command | Result |
 | --- | --- |
-| `DEC:PROT <name>` | Select a protocol and switch the decoder on. The names are `UART`, `I2C`, `SPI`, `LIN`, `CAN`, `CANFD`, `RS232`, `RS485`, `DMX512`, `ONEWIRE`, `MODBUS`, `WS2812`, `IR`, `MDIO`. |
+| `DEC:PROT <name>` | Select a protocol and switch the decoder on. The names are `UART`, `I2C`, `SPI`, `LIN`, `CAN`, `CANFD`, `RS232`, `RS485`, `DMX512`, `ONEWIRE`, `MODBUS`, `WS2812`, `IR`, `MDIO`, `MAVLINK`, `SBUS`, `CRSF`, `DSHOT`. |
 | `DEC:PROT OFF` | Switch the decoder off. The protocol and all of its settings are kept. |
 | `DEC:STAT ON\|OFF` | Switch the decoder on with the protocol it last used, or off. `1` and `0` also work. |
 | `DEC:STAT?` | `1` while the decoder is on, `0` while it is off. |
@@ -417,13 +496,15 @@ and keywords are case-insensitive, in their short or long form.
 
 | Command | Range | Default | Used by |
 | --- | --- | --- | --- |
-| `DEC:UART:BAUD <n>` | 50 to 20000000 baud | 115200 | UART, RS-232, RS-485, Modbus RTU |
+| `DEC:UART:BAUD <n>` | 50 to 20000000 baud | 115200 | UART, RS-232, RS-485, Modbus RTU, MAVLink |
 | `DEC:UART:BITS <n>` | 5 to 9 data bits | 8 | UART, RS-232, RS-485 |
 | `DEC:UART:PAR NONE\|EVEN\|ODD\|MARK\|SPAC` | | `NONE` | UART, RS-232, RS-485, Modbus RTU |
 | `DEC:UART:STOP 1\|1.5\|2` | stop bits | `1` | UART, RS-232, RS-485, Modbus RTU |
 | `DEC:UART:BITO LSBF\|MSBF` | bit order | `LSBF` | UART, RS-232, RS-485 |
-| `DEC:UART:POL NORM\|INV` | idle high, idle low | `NORM` | UART |
-| `DEC:UART:SOUR CHAN1\|CHAN2` | shared single-ended input channel | `CHAN1` | UART, RS-232, LIN, 1-Wire, WS2812, IR remote (NEC), RS-485, DMX512 and Modbus RTU receiver mode; MDIO (MDC channel) |
+| `DEC:UART:POL NORM\|INV` | idle high, idle low | `NORM` | UART, MAVLink, CRSF |
+| `DEC:UART:SOUR CHAN1\|CHAN2` | shared single-ended input channel | `CHAN1` | UART, RS-232, LIN, 1-Wire, WS2812, IR remote (NEC, RC-5, RC-6), RS-485, DMX512 and Modbus RTU receiver mode; MDIO (MDC channel); MAVLink, SBUS, CRSF, DShot |
+| `DEC:SBUS:POL NORM\|INV` | idle high, idle low | `INV` | SBUS |
+| `DEC:DSHOT:MODE NORM\|BID` | unidirectional, bidirectional | `NORM` | DShot |
 | `DEC:RS232:THR <V>` | −25 to 25 V | 0 V | RS-232 |
 | `DEC:RS485:SOUR DIFF\|CHAN1\|CHAN2` | CH1 − CH2, or a receiver's RO output on one channel | `DIFF` | RS-485, DMX512, Modbus RTU |
 | `DEC:RS485:POL NORM\|INV` | idle high, idle low | `NORM` | RS-485, DMX512, Modbus RTU |

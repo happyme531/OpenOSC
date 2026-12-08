@@ -1,5 +1,6 @@
 #if OPENOSC_BOARD == 152
 #include "openosc/display/display.hpp"
+#include "openosc/display/boot_splash.hpp"
 #include "openosc/platform/board.hpp"
 #include "openosc/platform/clocks.hpp"
 #include "openosc/platform/power.hpp"
@@ -76,8 +77,7 @@ bool Display::initialize(bool bootLogo) {
     initPanel();
     scanning = true;
     if (bootLogo) {
-        bootStyle_ = boot_splash::choose();
-        boot_splash::draw(bootStyle_, reinterpret_cast<uint16_t *>(FrameAddress));
+        boot_splash::draw(reinterpret_cast<uint16_t *>(FrameAddress));
     } else {
         clear();
     }
@@ -108,8 +108,7 @@ bool Display::scanningBootBuffer(uint32_t frame) {
     return scanning && front == reinterpret_cast<const void *>(frame);
 }
 void Display::offerBootFrame() const {}
-bool Display::takeBootFrame(boot_splash::Style *style) {
-    if (style) *style = boot_splash::Style::Count;
+bool Display::takeBootFrame() {
     return false;
 }
 }

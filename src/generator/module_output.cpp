@@ -3,6 +3,7 @@
 #include "openosc/generator/capabilities.hpp"
 #include "openosc/platform/board.hpp"
 #include "openosc/platform/interrupts.hpp"
+#include <atomic>
 #include <new>
 
 namespace openosc::generator {
@@ -15,7 +16,10 @@ struct Wire {
     volatile uint16_t index = 0, length = 0;
     volatile uint32_t epoch = 0;
     Received received[16]{};
-    volatile uint8_t head = 0, tail = 0; // Written by the interrupt / by the foreground.
+    // Written by the interrupt / by the foreground. Release after the entry is stored and acquire
+    // before it is read, so the entry and its index cannot change places (loads and stores only: no
+    // read-modify-write).
+    std::atomic<uint8_t> head{0}, tail{0};
 };
 Wire wire;
 // The two Arbitrary banks and the UART frame queue use the generator section in SRAM4, leaving
@@ -72,9 +76,13 @@ void interrupt() {
     }
     if (status & USART_ISR_RXNE_RXFNE) {
         const uint8_t byte = uint8_t(USART3->RDR);
-        const uint8_t next = uint8_t((wire.head + 1) % (sizeof wire.received / sizeof *wire.received));
+        const uint8_t head = wire.head.load(std::memory_order_relaxed); // The interrupt alone writes it.
+        const uint8_t next = uint8_t((head + 1) % (sizeof wire.received / sizeof *wire.received));
         // A byte with a framing, noise or parity error (or after an overrun) is no acknowledge.
-        if (!(status & Errors) && next != wire.tail) { wire.received[wire.head] = {byte, wire.epoch}; wire.head = next; }
+        if (!(status & Errors) && next != wire.tail.load(std::memory_order_acquire)) {
+            wire.received[head] = {byte, wire.epoch};
+            wire.head.store(next, std::memory_order_release);
+        }
     }
     if (status & Errors) USART3->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF | USART_ICR_PECF;
     if ((control & USART_CR1_TXEIE_TXFNFIE) && (status & USART_ISR_TXE_TXFNF)) {
@@ -106,7 +114,8 @@ bool ModuleOutput::start() {
     USART3->CR2 = 0; USART3->CR3 = 0; USART3->PRESC = 0;
     USART3->BRR = (HAL_RCC_GetPCLK1Freq() + BaudRate / 2) / BaudRate;
     USART3->ICR = 0xffffffffU;
-    wire.data = nullptr; wire.index = wire.length = 0; wire.tail = wire.head;
+    wire.data = nullptr; wire.index = wire.length = 0;
+    wire.tail.store(wire.head.load(std::memory_order_relaxed), std::memory_order_relaxed); // The interrupt is not attached yet.
     if (!Interrupts::attach(USART3_IRQn, interrupt, Priority)) { portFailed_ = true; return false; }
     USART3->CR1 = USART_CR1_TE | USART_CR1_UE;
     if constexpr (Completion == ModuleLink::Completion::Acknowledge)
@@ -215,9 +224,10 @@ void ModuleOutput::service() {
         wire.length = 0;
         if (link_.sent(now)) completed();
     }
-    while (wire.tail != wire.head) {
-        const Received r = wire.received[wire.tail];
-        wire.tail = uint8_t((wire.tail + 1) % (sizeof wire.received / sizeof *wire.received));
+    for (uint8_t tail = wire.tail.load(std::memory_order_relaxed); tail != wire.head.load(std::memory_order_acquire);) {
+        const Received r = wire.received[tail];
+        tail = uint8_t((tail + 1) % (sizeof wire.received / sizeof *wire.received));
+        wire.tail.store(tail, std::memory_order_release);
         if (r.epoch == sentEpoch_ && !onWire_ && link_.received(r.byte)) completed();
     }
     switch (link_.service(now)) {

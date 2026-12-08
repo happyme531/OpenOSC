@@ -4,9 +4,10 @@
 namespace openosc::scope {
 enum class TriggerMode : uint8_t { Auto, Normal, Single };
 enum class Edge : uint8_t { Rising, Falling };
-// What the trigger looks for (GitHub #133). Edge: a crossing of `level`. Width: a complete pulse
-// beyond `level` (positive: above it, Rising; negative: below it, Falling) whose width meets the time
-// condition, triggered at its trailing edge. Runt: a pulse that crosses one level of the band between
+// What the trigger looks for (GitHub #133). Edge: a crossing of `level`. Width: a pulse beyond
+// `level` (positive: above it, Rising; negative: below it, Falling) whose width meets the time
+// condition, triggered at its trailing edge. If the start is missing, the buffered part can prove
+// Greater or the upper side of Outside. Runt: a pulse that crosses one level of the band between
 // `level` and `level2` and returns over it without crossing the other one (positive: starts at the
 // low level, Rising; negative: at the high level, Falling), triggered where it returns. Transition:
 // a rise (Rising) from the low level to the high one or a fall (Falling) from the high to the low,
@@ -99,6 +100,10 @@ struct TriggerSettings {
 class TriggerSearch {
 public:
     static bool find(const FrameView &frame, const TriggerSettings &settings, uint32_t &index);
+    // First edge at indices first..last, including noise arming before the window.
+    // With confirmAfter, both the crossing sample and the next sample must pass the level.
+    static bool firstEdge(const FrameView &frame, const TriggerSettings &settings, uint32_t first, uint32_t last,
+                          uint32_t &index, bool confirmAfter = false);
     static bool nearest(const FrameView &frame,const TriggerSettings &settings,uint32_t target,uint32_t &index);
     // The same among the edges at indices first..last only (clamped to the record): ties to the lower index.
     static bool nearest(const FrameView &frame,const TriggerSettings &settings,uint32_t target,uint32_t first,uint32_t last,

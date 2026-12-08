@@ -5,11 +5,14 @@
 #include "openosc/application/firmware_upload.hpp"
 #include "openosc/application/generator_startup.hpp"
 #include "openosc/application/meter_restore.hpp"
+#include "openosc/application/meter_function_popup.hpp"
 #include "openosc/application/state.hpp"
 #include "openosc/application/preferences_result.hpp"
 #include "openosc/input/gestures.hpp"
+#include "openosc/input/scope_scale_repeat.hpp"
 #include "openosc/instrument/data_access.hpp"
 #include "openosc/application/measurement_wake.hpp"
+#include "openosc/measurement/dmm/diode_tones.hpp"
 #include "openosc/usb/auto_policy.hpp"
 #include "openosc/screenshot/writer.hpp"
 #include "openosc/screenshot/catalog.hpp"
@@ -25,6 +28,7 @@
 #include "openosc/ui/editors/meter_appearance_properties.hpp"
 #include "openosc/ui/editors/meter_hold_properties.hpp"
 #include "openosc/ui/editors/meter_log_properties.hpp"
+#include "openosc/ui/editors/meter_voltage_warning_properties.hpp"
 #include "openosc/application/session_browser.hpp"
 #include "openosc/ui/editors/arrangement_properties.hpp"
 #include "openosc/ui/editors/scope_appearance_properties.hpp"
@@ -98,6 +102,8 @@ private:
     void onKeys(const KeyEvents &events, uint32_t now);
     void settingsKeys(uint32_t keys, uint32_t now);
     void showSettings();
+    // Settings > Device > Memory (GitHub #458): its report on this frame only, never on showSettings's.
+    [[gnu::noinline]] void showMemory();
     void closeSettings();
     void settingsAction(ui::SettingsAction action, uint32_t now);
     void reloadPreferencesNotice(const PreferencesResult &applied, bool discarded, uint32_t now);
@@ -154,6 +160,7 @@ private:
 #if defined(__arm__)
     void openCompanion();
     void companionKeys(uint32_t keys, uint32_t now);
+    bool companionSoftKeys(ui::SoftKeys &keys) const; // False: not on the password keyboard.
     void serviceCompanion(uint32_t now, scpi::Engine &engine);
 #endif
     ui::CalibrationDraft calibrationDraft_;
@@ -246,6 +253,9 @@ private:
     void bootNotice(const PreferencesResult &applied); // run(): the first notice on the built view.
     // Boot only, after applyDataPreferences: Startup output Restore last (GeneratorStartup). True: started.
     bool restoreStartupOutput(const PreferencesResult &applied);
+    // Boot only, after applyDataPreferences: raise the Wireless Module back to the power and Wi-Fi mode the
+    // user last left it in. serviceCompanion does the link.start()/mode once the link is ready.
+    void restoreCompanion();
     // A user's output ON/OFF (the key, OUTP): the one path, so Startup output keeps what the user asked
     // once the driver confirms it. True when the output is in the state asked.
     bool requestGeneratorOutput(bool on, uint32_t now);
@@ -266,8 +276,8 @@ private:
     bool channelShown(unsigned channel);
     // Moves the scale/position selection off a channel that is not shown; true when it moved.
     bool followShownChannel();
-    void panelKeys(uint32_t keys, uint32_t now, bool fine);
-    void editorKeys(uint32_t keys, uint32_t now, bool fine); // panelKeys: the panels without a deep handler of their own.
+    void panelKeys(uint32_t keys, uint32_t now, bool fine, uint32_t repeated);
+    void editorKeys(uint32_t keys, uint32_t now, bool fine, uint32_t repeated); // Panels without a deep handler of their own.
     void setScopeFocus(plot::Focus focus);
     void cycleScopeTrace(plot::Focus focus);
     void openMath();
@@ -279,6 +289,20 @@ private:
     void beginHeldView();
     void followNextCapture(); // A held record is shown at the next capture's time/div and V/div (issues #7, #93).
     void moveTrace(uint32_t keys, uint32_t now, bool fine);
+    bool scopeAdjustmentsEnabled() const;
+    void dismissDisabledAdjustment(); // The pop-up on screen goes once its screen's Adjustment pop-ups are off.
+    bool scopeAdjustment(const char *title, double value, const char *unit, uint32_t now,
+                         const char *suffix = "", unsigned channel = 2);
+    bool scopeChannelAdjustment(unsigned channel, const char *title, const char *value, uint32_t now, bool editor = false);
+    void scopeChoiceAdjustment(const char *title, const char *value, uint32_t now, bool editor = false, unsigned channel = 2);
+    void scopeCouplingAdjustment(unsigned channel, uint32_t now);
+    void scopeTriggerChoiceAdjustment(unsigned row, uint32_t now);
+    void scopePositionAdjustment(unsigned channel, const plot::Options &options, bool held, uint32_t now);
+    void scopePanAdjustment(int32_t pan, uint32_t now);
+    bool scopePretriggerAdjustment(unsigned position, uint32_t now);
+    void scopeCursorAdjustment(uint32_t now);
+    void scopeTriggerAdjustment(unsigned channel, int level, uint32_t now);
+    void scopeMathScaleAdjustment(const plot::MathView &math, uint32_t now);
     // Pan and zoom change the view of the Y-T record on show: false when no view of it can follow.
     bool viewFollows() const;
     void resetPan(uint32_t now); // In HOLD the explored view only, as moveTrace: RUN restores, nothing saved.
@@ -307,7 +331,7 @@ private:
     void syncZoomFocus(); // Leaves Zoom & Pan once the view has no Y-T record to zoom.
     void zoomKeys(uint32_t arrows, uint32_t now, bool fine);
     // F1's Up/Down V/div and Left/Right time/div step (in HOLD staged for RUN).
-    void scaleKeys(uint32_t keys, uint32_t now);
+    void scaleKeys(uint32_t keys, uint32_t now, uint32_t repeated);
     // A Scale arrow during Auto Setup cancels it; its step (autoStep_) is applied once, after the
     // restore succeeds (at once, or when serviceAuto completes a deferred one).
     void finishAutoStep(uint32_t now);
@@ -334,15 +358,20 @@ private:
     // loaded one now (playing at once while Arbitrary is on), false when the stage was lost or the
     // start refused (the previous waveform stays).
     bool commitArbitrary(const void *owner, unsigned points, generator::ArbitrarySource source, uint32_t now);
-    void dataKeys(uint32_t keys, uint32_t now, bool fine);
+    void dataKeys(uint32_t keys, uint32_t now, bool fine, uint32_t repeated);
     void displayData(uint32_t now);
     void plotKeys(uint32_t keys, uint32_t now, bool fine);
-    void scopeKeys(uint32_t keys, uint32_t now, bool fine);
+    void scopeKeys(uint32_t keys, uint32_t now, bool fine, uint32_t repeated);
     void meterKeys(uint32_t keys, uint32_t now);
     void meterRangePress(uint32_t now); // AUTO/RANGE's qualified press on the DMM screen: the stroke's 20.
     bool meterRangeContext() const;     // The DMM screen takes AUTO/RANGE (no panel, menu, Remote).
+    // The function pop-up (GitHub #395): armed by an accepted F1-F4, shown once the DMM reports another function.
+    MeterFunctionPopup::Mode meterMode() const;
+    bool meterFunctionChosen(bool accepted, MeterFunctionPopup::Mode origin, uint32_t now);
+    void serviceMeterFunctionPopup(uint32_t now);
     void meterRangeKeys(const KeyEvents &events, uint32_t now); // AUTO/RANGE's press, release, hold in the DMM.
     void serviceMeterRange(); // Closes the open AUTO/RANGE stroke once the DMM screen no longer has the key.
+    void serviceDiodeTones(uint32_t now);
     void applyBrightness();
     void shutdownNotice(const char *text, uint32_t now);
     void generatorKeys(uint32_t keys, uint32_t now);
@@ -359,6 +388,11 @@ private:
     // The one path for new hold settings (the panel, SCPI): valid ones saved and applied (a running
     // cycle ends, none starts); the same ones change nothing.
     bool meterHoldSettings(const dmm::HoldSettings &settings, uint32_t now);
+    // Measurement > Voltage warning (GitHub #327, meter_voltage_warning.cpp): each committed field saved at
+    // once, the DMM screen redrawn; Back: the DMM panel on its row. The settings' one path (the panel, SCPI).
+    ui::MeterVoltageWarningProperties meterVoltageWarning() const;
+    void meterVoltageWarningKeys(uint32_t keys, uint32_t now);
+    void applyMeterVoltageWarning(const ui::MeterVoltageWarningProperties &editor, uint32_t now);
     bool meterTemperatureSettings(dmm::TemperatureSettings settings, uint32_t now);
     // Measurement > Session log (GitHub #144, meter_log.cpp): its panel, the start/stop action, the saved
     // sessions' list and trend. The browser (SessionBrowser) exists only while the list is open: it is
@@ -426,6 +460,7 @@ private:
     void baudAction(uint32_t now);                         // Detect baud: search the held record, or apply its hint.
     bool baudHintReady() const;                            // A confirmed hint for the settings in force.
     void baudHintText(char *out, size_t capacity) const;
+    void baudSearchOutcome(uint32_t now);                  // A search that ended without a sure rate: why, once.
     void applyDecoder(const decoding::Settings &settings, uint32_t now); // Saved, the job and the view follow.
     // DECode: settings from a host (GitHub #217): applyDecoder, and an open decoder panel shows them.
     bool remoteDecoder(const decoding::Settings &settings, uint32_t now);
@@ -450,6 +485,7 @@ private:
     ui::DecoderProperties decoderEditor_;
     uint16_t decoderRow_ = 0, decoderLine_ = 0; // The selected event; Detail's first line shown.
     bool decoderDetail_ = false;                  // MENU on a row: its Detail.
+    bool baudSearchWatched_ = false;              // Detect baud started: its outcome is told once (showDecoder).
     decoding::RecordRate decoderRate_;
     void scopeEditorKeys(uint32_t keys, uint32_t now);
     void measurementKeys(uint32_t keys, uint32_t now);
@@ -474,7 +510,7 @@ private:
     bool restoreAuto();
     void serviceInstruments(uint32_t now);
     void queuePlotSave(uint32_t now);
-    enum class Panel { None, Display, Trigger, Frequency, Meter, MeterAppearance, MeterHold, MeterLog, Sessions, MeterLayout, ScopeLayout, ScopeColors, Analyze, Decoder, Channel, Acquisition, Measurements, Generator, GeneratorLayout, AwgFiles, Confirmation, Images, Captures, Zero, InterleaveMatch, GainMatch, Bode, Companion };
+    enum class Panel { None, Display, Trigger, Frequency, Meter, MeterAppearance, MeterHold, MeterVoltageWarning, MeterLog, Sessions, MeterLayout, ScopeLayout, ScopeColors, Analyze, Decoder, Channel, Acquisition, Measurements, Generator, GeneratorLayout, AwgFiles, Confirmation, Images, Captures, Zero, InterleaveMatch, GainMatch, Bode, Companion };
     Panel panel_ = Panel::None;
     // Menus over SCPI (GitHub #333, remote/menus.cpp): a host reads a menu's row by its token and sets it
     // through the panel's own list and apply path (MenuRows), and runs Analyze's and the Bode panel's
@@ -492,6 +528,7 @@ private:
     int16_t remoteMeter(const char *name, const MenuRequest &request, uint32_t now);
     int16_t remoteMeterLog(const char *name, const MenuRequest &request, uint32_t now);
     int16_t remoteMeterLook(const char *name, const MenuRequest &request, uint32_t now);
+    int16_t remoteMeterWarning(const char *name, const MenuRequest &request, uint32_t now);
     int16_t remoteMeterLayout(const char *name, const MenuRequest &request, uint32_t now);
     int16_t remoteColors(const char *name, const MenuRequest &request, uint32_t now);
     template<class Block> int16_t remoteLayout(const char *name, const char *prefix, const MenuRequest &request, TextId title,
@@ -552,11 +589,15 @@ private:
     bool recordWatched_ = false, loggerWatched_ = false, serialWatched_=false;
     MeterRestore meterRestore_; // The DMM entry's range restore (meter_restore.hpp).
     uint32_t dmmRestarts_ = 0, dmmReselects_ = 0;
+    MeterFunctionPopup meterFunctionPopup_;
+    uint32_t meterPopupRestarts_ = 0, meterPopupReselects_ = 0; // dmmRestarts()/dmmReselects() when it was armed.
     bool powerFired_ = false; // The REL hold (Preferences::holdMs) powered off once this stroke.
     ScopeAutoKey autoKey_;    // AUTO's open stroke on the Scope waveform screen.
+    ScopeScaleRepeat scaleRepeat_;
     void powerOff(uint32_t now);
-    // An explicit DMM command (keys, SCPI): accepted, it supersedes the entry's pending restore.
-    bool meterCommand(bool accepted) { if (accepted) meterRestore_.cancel(); return accepted; }
+    // An explicit DMM command (keys, SCPI): accepted, it supersedes the entry's pending restore and the
+    // pending function pop-up (an F1-F4 press arms its own again after this).
+    bool meterCommand(bool accepted) { if (accepted) { meterRestore_.cancel(); meterFunctionPopup_.cancel(); } return accepted; }
     // *OPC?'s view of that restore (InstrumentBackend::busy): owed and still able to happen.
     bool meterRestorePending() const { return meterRestore_.pending(data_.meterEnabled(), data_.dmmSelectionStatus()); }
     DataStatus lastSelection_ = DataStatus::NoData;
@@ -564,6 +605,7 @@ private:
     ui::MeterProperties meterEditor_{dmm::Result{}};
     ui::MeterAppearanceProperties appearanceEditor_;
     ui::MeterHoldProperties holdEditor_;
+    ui::MeterVoltageWarningProperties warningEditor_;
     ui::MeterLogProperties logEditor_;
     ui::ArrangementProperties<ScopeBlock> scopeLayout_;
     ui::ArrangementProperties<GeneratorBlock> generatorLayout_;
@@ -591,6 +633,13 @@ private:
     ApplicationState state_;
     Preferences prefs_;
     GeneratorStartup startup_; // Startup output: the user's last ON/OFF request awaiting confirmation.
+    // Wireless Module retention restore (restoreCompanion at boot): companionRestore_ raises the module's
+    // power once; companionRestoreMode_ (0xFF = none) re-applies the saved Wi-Fi mode once the link is On.
+    bool companionRestore_ = false;
+    uint8_t companionRestoreMode_ = 0xFF;
+    bool rememberCompanionPowerOn_ = false;
+    // A failed manual wake may clear the fitted bit until the module answers this boot.
+    bool companionAnswered_ = false;
     bool captureHalvedNoticed_ = false; // The DAC stream's halved capture maximum was said (displayData).
     ApplicationView view_;
     screenshot::ImageCatalog images_;
@@ -638,7 +687,7 @@ private:
     bool nominalNoticeDue_ = false, scopeShown_ = false;
     void nominalNotice(uint32_t now);
     uint32_t dataAt_ = 0, lastScopeSequence_ = 0, lastMeterSequence_ = 0;
-    uint32_t meterBarAt_ = 0;
+    uint32_t meterBarAt_ = 0, lastMeterGaugeSequence_ = 0;
     unsigned selectedChannel_ = 0;
     bool mathSelected_ = false;
     bool dataRefresh_ = true;
@@ -651,6 +700,14 @@ private:
     dmm::Function meterGroupLast_[5] = {dmm::Function::Unknown, dmm::Function::Unknown, dmm::Function::Unknown,
                                         dmm::Function::Unknown, dmm::Function::Unknown};
     double lastMeterCharge_ = 0;
+    // The high-voltage warning (GitHub #327) on the latest reading, also under HOLD: a change redraws.
+    dmm::VoltageWarningState meterWarning_;
+    bool lastMeterWarning_ = false;
+#if defined(__arm__) && OPENOSC_BOARD == 703
+    dmm::DiodeTones diodeTones_;
+    uint32_t diodeHoldAt_ = 0;
+    bool diodeHoldQueued_ = false;
+#endif
     dmm::Function meterSelecting() const;
     char lastMeterHoldWord_[16] = ""; // The hold mode's state pill word as last shown.
     const char *saveProblem_ = nullptr, *saveWarned_ = nullptr; // store(): the power-off save's volume, its notice.

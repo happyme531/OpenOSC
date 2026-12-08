@@ -90,6 +90,24 @@ void EventWriter::end(ResultSet &result, uint32_t last, uint16_t flags) {
         exhausted_ = true;
     }
 }
+bool EventWriter::recast(ResultSet &result, uint8_t kind, uint32_t last, uint16_t flags) {
+    if (!active_ || lostUnit_ || segmented_) { active_ = false; return false; }
+    active_ = false;
+    DecodeEvent &e = stored_ ? *result.lastEvent() : header_;
+    e.kind = kind; e.field = 0; e.aux &= 0xFFu << GroupShift; e.payload = 0xFFFF; e.count = 0;
+    e.format = DecodeEvent::None; e.flags |= flags; e.last = last;
+    if (stored_) return true;
+    if (result.append(header_)) return true;
+    if (auto *previous = result.lastEvent()) previous->flags |= Truncated;
+    exhausted_ = true;
+    return false;
+}
+uint16_t EventWriter::storedAt(const ResultSet &result) const {
+    return active_ && stored_ && !segmented_ ? result.event(result.count() - 1).payload : uint16_t(0xFFFF);
+}
+unsigned EventWriter::stored(const ResultSet &result) const {
+    return active_ && stored_ && !segmented_ ? result.event(result.count() - 1).count : 0u;
+}
 bool EventWriter::block(ResultSet &result, const DecodeEvent &header, const uint8_t *bytes, unsigned count,
                         const uint8_t *trailer, unsigned trailerBytes) {
     if (active_ || count > 255) return false; // A unit still open, or more than one descriptor holds.

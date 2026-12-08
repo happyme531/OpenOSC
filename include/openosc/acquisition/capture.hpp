@@ -83,6 +83,8 @@ private:
     // quiesce() proved every DMA stream stopped; else it stays Capturing.
     void abandon(DataStatus status);
     void laneCounts(uint64_t (&counts)[4],uint32_t *remaining=nullptr) const; // Caller masks interrupts; DMA may still be running.
+    uint64_t triggerCursor() const;
+    void triggerArmed() override;
     void triggerEvent(bool external) override;
     void freezeRecord() override;
     // A split ring's frozen window from the lane counts and the copies served (HistoryCopy::finish);
@@ -117,7 +119,7 @@ private:
     uint32_t stopRetryAt_=0;
     uint32_t requestedSamples_=0;
     uint32_t slack_=0; // Points the gate keeps on each side of the event (TriggerRecord::slack).
-    uint64_t eventCursor_=0;
+    uint64_t armCursor_=0, eventCursor_=0;
     uint32_t misses_=0, autoSince_=0;
     bool autoWaiting_=false; // An Auto wait runs since autoSince_ (start, until a record, stop() or other settings).
     bool edgeless_=false;

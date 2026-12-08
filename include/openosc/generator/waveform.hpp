@@ -45,13 +45,13 @@ inline Settings referenceSettings() {
     return s;
 }
 // When the calibration reference may drive the jack (GitHub #32, #230), decided from the instrument's
-// state each pass (DataAccess::referenceAllowed). As the factory main firmware: in Scope only (its DMM
-// start never runs the output wrapper); never while the instrument stops (shutdown), across a clock
-// change, during a zero calibration (the inputs quiet) or while the DMM serial output has the jack.
+// state each pass (DataAccess::referenceAllowed). The enabled reference follows the factory Scope
+// behavior. It stays off during shutdown, clock changes, zero calibration and DMM serial output.
 struct ReferencePolicy {
-    struct Inputs { bool initialized, active, stopping, clockSuspended, scope, zeroCalibrating, serialOutput; };
+    struct Inputs { bool enabled, initialized, active, stopping, clockSuspended, scope, zeroCalibrating, serialOutput; };
     static constexpr bool allowed(const Inputs &in) {
-        return in.initialized && in.active && !in.stopping && !in.clockSuspended && in.scope && !in.zeroCalibrating && !in.serialOutput;
+        return in.enabled && in.initialized && in.active && !in.stopping && !in.clockSuspended && in.scope &&
+               !in.zeroCalibrating && !in.serialOutput;
     }
 };
 struct CodeRange { uint16_t minimum, maximum; };

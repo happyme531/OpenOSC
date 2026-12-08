@@ -7,6 +7,7 @@ namespace openosc::scope {
 class TriggerSink {
 public:
     virtual ~TriggerSink()=default;
+    virtual void triggerArmed() {}
     virtual void triggerEvent(bool external)=0;
     virtual void freezeRecord()=0;
 };
